@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     private val paired = mutableStateOf(false)
     private val enabled = mutableStateOf(false)
     private val mode = mutableStateOf(ControlModePolicy.READ_ONLY)
+    private val screenQuality = mutableStateOf("auto")
     private val busy = mutableStateOf(false)
     private val message = mutableStateOf("")
     private val showPermissionsDialog = mutableStateOf(false)
@@ -106,6 +107,7 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("agent", MODE_PRIVATE)
         enabled.value = prefs.getBoolean("enabled", false) && paired.value
         mode.value = prefs.getString("control_mode", ControlModePolicy.READ_ONLY) ?: ControlModePolicy.READ_ONLY
+        screenQuality.value = prefs.getString("screen_quality_mode", "auto") ?: "auto"
         if (ScreenCaptureService.hasSession()) message.value = getString(R.string.screen_share_enabled)
     }
 
@@ -200,6 +202,16 @@ class MainActivity : ComponentActivity() {
                                         PermissionAction(stringResource(R.string.notification_permission)) { showPermissionsDialog.value = false; requestNotificationPermission() }
                                         PermissionAction(stringResource(R.string.notifications)) { showPermissionsDialog.value = false; openPermission(1) }
                                         PermissionAction(stringResource(R.string.phone_data_permissions)) { showPermissionsDialog.value = false; requestPhoneDataPermissions() }
+                                        Text("جودة مشاركة الشاشة / Screen quality", style = MaterialTheme.typography.labelLarge)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            listOf("auto" to "Auto", "hd" to "HD", "smooth" to "Smooth").forEach { (value, label) ->
+                                                FilterChip(selected = screenQuality.value == value, onClick = {
+                                                    screenQuality.value = value
+                                                    getSharedPreferences("agent", MODE_PRIVATE).edit().putString("screen_quality_mode", value).apply()
+                                                    message.value = "تم اختيار $label؛ سيُطبّق عند بدء جلسة مشاركة الشاشة التالية"
+                                                }, label = { Text(label) })
+                                            }
+                                        }
                                         PermissionAction(stringResource(R.string.screen_capture)) { showPermissionsDialog.value = false; requestScreenCaptureFromPermissions() }
                                         PermissionAction(stringResource(R.string.folder_access)) { showPermissionsDialog.value = false; folderPicker.launch(null) }
                                         PermissionAction(stringResource(R.string.device_administration)) { showPermissionsDialog.value = false; requestDeviceAdmin() }

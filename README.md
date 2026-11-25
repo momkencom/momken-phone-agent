@@ -23,7 +23,7 @@ Android companion + remote MCP bridge. Native Kotlin/Compose, Android minSdk 26,
 - The main screen has one Start/Stop control and two persistent permission modes: `read_only` and `full_control`. Full control is the owner's standing consent for supported MCP operations; there are no per-command approval prompts. Read-only mode rejects mutations. Android system consent dialogs (MediaProjection, Accessibility, notification access, folder selection, package installer) remain mandatory.
 - Accessibility screen-tree inspection returns visible labels, resource IDs, bounds, clickable/editable/scrollable state. Semantic actions target elements by text, content description, or Android view ID instead of relying only on coordinates.
 - User-selected Storage Access Framework folder access for browsing and file operations. The Android folder picker can expose internal storage, SD cards, and USB volumes supported by the device.
-- Screen capture uses Android MediaProjection consent and a foreground capture service. The newest JPEG frame is buffered for MCP screenshot requests; this is not yet the requested WebRTC audio/video mirror.
+- Screen capture uses Android MediaProjection consent and a foreground capture service. The newest JPEG frame is buffered for MCP screenshot requests. Auto/HD/Smooth profiles bound the capture size and JPEG quality, with capture rate capped at 30 fps. WebRTC audio/video transport is not yet implemented.
 - The device owner chooses the persistent control scope in the app; the backend and Android agent enforce that scope on every command.
 
 ## Build and test
@@ -58,7 +58,7 @@ Configure `MOMKEN_DEVICE_TOKEN`, `MOMKEN_DEVICE_LINK_AUTH_EMAIL`, and `MOMKEN_DE
 ## Web Console
 
 The SaaS-style web console is an isolated Next.js application in `console/`.
-It uses Next.js App Router, TypeScript, Tailwind CSS v4, shadcn/ui v4 primitives,
+It includes `/phone-data`, a full-size Arabic/English workspace for searching contacts, viewing contact details, opening Android contact editors, reviewing SMS and call history, composing SMS drafts (owner confirms Send on the phone), browsing MediaStore photos/videos/music with open/play actions on the phone, and live notification mirroring over a 20-second long-poll loop. It uses Next.js App Router, TypeScript, Tailwind CSS v4, shadcn/ui v4 primitives,
 Lucide icons, Zod validation, and IBM Plex Sans / IBM Plex Sans Arabic fonts.
 
 ### Local development
@@ -100,7 +100,7 @@ No `momken-build` wrapper is used for this console.
 
 The MCP endpoint now exposes `list_apps`, `open_app`, `install_app`, and `uninstall_app`. App inventory requires `QUERY_ALL_PACKAGES` (this private sideloaded test build is not intended for Play Store distribution without a package-visibility policy review). APK installation is restricted to HTTPS files hosted under `https://dev.phone.momken.com/apks/`, downloaded with a 100 MB limit, then handed to Android Package Installer through a `FileProvider`. The owner must enable “Install unknown apps” for Momken Phone Agent and confirm the installation in Android. Uninstall is limited to non-system packages, cannot remove the Agent itself, and opens Android's system confirmation UI. A normal app cannot silently install or remove packages; silent package management requires a separately enrolled Device Owner / DPC deployment.
 
-Test APK (arm64, version 0.2.0): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.0.apk
+Test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
 
 After installing the update, allow notifications when Android asks. App installation/removal requests are surfaced as Momken notifications; tapping the notification opens Android's own confirmation UI. `install_app` accepts only APK URLs under `https://dev.phone.momken.com/apks/`. `uninstall_app` refuses the Agent itself and Android system packages.
 
@@ -123,9 +123,9 @@ The Android agent now restores its foreground polling service after `MY_PACKAGE_
 
 `get_device_info`, `get_app_info`, `list_apps`, `open_app`, `install_app`, `uninstall_app`, `export_app_apk`, `read_page`, `get_screen_state`, `take_screenshot`, `wait_for_screen_change`, `wait_for_element`, `get_notifications`, `wait_for_notification`, `list_files`, `read_file`, `browse_storage`, `upload_file`, `download_file`, `move_file`, `open_url`, `tap`, `type_text`, `swipe`, `long_press`, `press_back`, `press_home`, `click_element`, `focus_element`, `set_element_text`, `scroll`, `create_file`, `write_file`, `delete_file`, `rename_file`, `create_directory`, `list_media`, `open_media`, `play_music`, `create_music_playlist`, `search_sms`, `send_sms`, `list_call_logs`, `search_contacts`, `get_contact`, `save_contact`, `edit_contact`, `delete_contact`.
 
-Semantic Accessibility tools match visible UI nodes by `text`, `description`, or `view_id`. Storage access is limited to the owner-selected SAF tree; SD/USB access depends on the Android picker and device. MCP file upload/download is currently capped at 640 KB per operation. Media tools use MediaStore; photos/videos and individual tracks currently open in installed Android apps rather than streaming inside the console, and playlist creation depends on the device's media provider and installed player. SMS, call history, contacts, and media reads require the corresponding Android permissions; Android may restrict SMS/call-log access depending on OS policy and default-handler status. `send_sms`, contact changes, and contact deletion open native Android UI; the owner must confirm. APK export writes base and split APKs into a ZIP in the selected folder (100 MB total cap). Notification mirroring currently uses a 20-second long-poll tool, not a persistent push channel.
+Semantic Accessibility tools match visible UI nodes by `text`, `description`, or `view_id`. Storage access is limited to the owner-selected SAF tree; SD/USB access depends on the Android picker and device. MCP file upload/download is currently capped at 640 KB per operation. Media tools use MediaStore; photos/videos and individual tracks currently open in installed Android apps rather than streaming inside the console, and playlist creation depends on the device's media provider and installed player. SMS, call history, contacts, and media reads require the corresponding Android permissions; Android may restrict SMS/call-log access depending on OS policy and default-handler status. `send_sms`, contact changes, and contact deletion open native Android UI; the owner must confirm. APK export writes base and split APKs into a ZIP in the selected folder (100 MB total cap). Notification mirroring uses the console long-poll loop (20-second waits) and the `wait_for_notification` tool; it is near-real-time polling, not a persistent push channel.
 
-Test APK (arm64, version 0.2.0): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.0.apk
+Test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
 
 
 ## Screen capture activation (v0.1.7)
@@ -140,7 +140,7 @@ Selecting Full control immediately launches Android's MediaProjection consent pr
 - Full-control selection launches the MediaProjection consent activity with explicit launch/result/error logging. The capture service logs startup failures and only publishes a screenshot session after the virtual display has been created successfully.
 - Permission center includes Android Accessibility, notification-listener access, runtime notification permission, MediaProjection, user-selected SAF folder access, legacy Device Administrator activation, app settings, and an optional battery-optimization exemption for reliable background operation. Every special permission is granted by the owner through Android's own UI.
 - Device Administrator requests only `force-lock`; it does not request wipe-data, password reset, or other destructive policies. This legacy Android feature is not equivalent to Device Owner / full MDM enrollment. Device Owner provisioning generally requires managed-device provisioning, commonly during initial setup/factory reset.
-- Test APK (arm64, version 0.2.0): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.0.apk
+- Test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
 
 
 ## OAuth 2.1 for AI agents (v0.2.0)
@@ -161,7 +161,7 @@ New testing tools:
 - `wait_for_element`: wait for a visible Accessibility element and return its text, ID, flags and bounds.
 - `wait_for_screen_change`: wait for a changed MediaProjection frame and return that JPEG image. Requires the device owner's Android screen-capture consent.
 
-Device policy remains authoritative: OAuth permission cannot bypass the phone's read-only/full-control mode, runtime permissions, Android Accessibility, MediaProjection consent, or Android's native confirmation UI. The requested WebRTC mirror (audio + up to 30 fps, Auto/HD/Smooth) remains a separate implementation phase; current screenshot capture is request/response only. APK installation remains restricted to the Momken test APK host and Android still asks the device owner to confirm installation.
+Device policy remains authoritative: OAuth permission cannot bypass the phone's read-only/full-control mode, runtime permissions, Android Accessibility, MediaProjection consent, or Android's native confirmation UI. WebRTC transport, remote audio, in-browser video streaming, and live media playback remain unimplemented. The capture engine supports Auto/HD/Smooth size/quality profiles and a 30 fps ceiling, but currently exposes still frames only. APK installation remains restricted to the Momken test APK host and Android still asks the device owner to confirm installation.
 
 
 ## Android testing-agent enhancements (v0.1.9)
@@ -170,4 +170,4 @@ Device policy remains authoritative: OAuth permission cannot bypass the phone's 
 - Added `wait_for_element` for bounded Accessibility element polling (up to 20 seconds), returning text, ID, flags and bounds.
 - Added `wait_for_screen_change` for bounded visual frame-change detection (up to 20 seconds), returning the changed JPEG frame.
 - The new read-only inspection commands remain available in read-only mode; visual screen-change waiting requires full control and an active MediaProjection session.
-- Test APK (arm64, version 0.2.0): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.0.apk
+- Test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk

@@ -37,7 +37,7 @@ export function Overview() {
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard icon={Cpu} label={ar ? "خدمة Backend" : "Backend service"} value={status ? (backendOnline ? (ar ? "يعمل" : "Online") : (ar ? "متوقف" : "Offline")) : (ar ? "جارٍ الفحص" : "Checking")} detail={ar ? `آخر فحص ${checked}` : `Last checked ${checked}`} tone={backendOnline ? "green" : "amber"} />
         <MetricCard icon={Smartphone} label={ar ? "هاتف Android" : "Android phone"} value={status ? (deviceConnected ? (ar ? "متصل" : "Connected") : (ar ? "غير متصل" : "Offline")) : "—"} detail={lastSeen} tone={deviceConnected ? "green" : "amber"} />
-        <MetricCard icon={Wrench} label={ar ? "أدوات MCP" : "MCP tools"} value="9" detail={ar ? "أدوات متاحة في الخدمة" : "Tools exposed by the backend"} />
+        <MetricCard icon={Wrench} label={ar ? "أدوات MCP" : "MCP tools"} value="48" detail={ar ? "أداة متاحة في الخدمة" : "Tools exposed by the backend"} />
         <MetricCard icon={ShieldCheck} label={ar ? "حماية الأوامر" : "Action security"} value={ar ? "مفعّلة" : "Enabled"} detail={ar ? "تأكيد قبل الإجراءات الحساسة" : "Confirmation for sensitive actions"} tone="green" />
       </section>
 

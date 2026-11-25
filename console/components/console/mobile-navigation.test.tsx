@@ -15,5 +15,6 @@ describe("mobile navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: /open navigation/i }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("link", { name: "الأجهزة" })).toBeTruthy();
+    expect(within(dialog).getByRole("link", { name: "بيانات الهاتف" })).toHaveAttribute("href", "/phone-data");
   });
 });

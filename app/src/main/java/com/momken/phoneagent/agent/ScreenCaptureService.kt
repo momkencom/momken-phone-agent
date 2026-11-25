@@ -15,6 +15,7 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import java.io.ByteArrayOutputStream
@@ -39,19 +40,26 @@ class ScreenCaptureService : Service() {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-        val w = metrics.widthPixels; val h = metrics.heightPixels; val density = metrics.densityDpi
-        reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        val profile = ScreenCaptureProfile.from(getSharedPreferences("agent", MODE_PRIVATE).getString("screen_quality_mode", "auto"))
+        val sourceWidth = metrics.widthPixels; val sourceHeight = metrics.heightPixels; val density = metrics.densityDpi
+        val (w, h) = profile.dimensions(sourceWidth, sourceHeight)
+        reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
         val newFrameBuffer = ScreenshotFrameBuffer(3_000)
+        var lastFrameNanos = 0L
         reader?.setOnImageAvailableListener({ imageReader ->
             val image = imageReader.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
+                val now = SystemClock.elapsedRealtimeNanos()
+                if (!profile.shouldCapture(now, lastFrameNanos)) return@setOnImageAvailableListener
+                lastFrameNanos = now
+                val frameWidth = image.width; val frameHeight = image.height
                 val plane = image.planes[0]; val buffer = plane.buffer
                 val pixelStride = plane.pixelStride; val rowStride = plane.rowStride
-                val rowPadding = rowStride - pixelStride * w
-                val bitmap = Bitmap.createBitmap(w + rowPadding / pixelStride, h, Bitmap.Config.ARGB_8888)
+                val rowPadding = rowStride - pixelStride * frameWidth
+                val bitmap = Bitmap.createBitmap(frameWidth + rowPadding / pixelStride, frameHeight, Bitmap.Config.ARGB_8888)
                 bitmap.copyPixelsFromBuffer(buffer)
-                val cropped = Bitmap.createBitmap(bitmap, 0, 0, w, h)
-                val out = ByteArrayOutputStream(); cropped.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                val cropped = Bitmap.createBitmap(bitmap, 0, 0, frameWidth, frameHeight)
+                val out = ByteArrayOutputStream(); cropped.compress(Bitmap.CompressFormat.JPEG, profile.jpegQuality, out)
                 newFrameBuffer.publish(out.toByteArray()); bitmap.recycle(); cropped.recycle()
             } finally { image.close() }
         }, null)
@@ -59,7 +67,7 @@ class ScreenCaptureService : Service() {
         display = projection?.createVirtualDisplay("MomkenPhoneAgent", w, h, density, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, null)
         if (display == null) { stopSelf(); return START_NOT_STICKY }
         frameBuffer = newFrameBuffer
-        android.util.Log.i("MomkenScreen", "MediaProjection capture session started: ${w}x${h}")
+        android.util.Log.i("MomkenScreen", "MediaProjection capture session started: ${w}x${h}, mode=${profile.mode}, maxFps=${profile.maxFps}")
         } catch (error: Exception) {
             android.util.Log.e("MomkenScreen", "MediaProjection startup failed", error)
             frameBuffer = null
