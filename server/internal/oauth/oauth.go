@@ -37,7 +37,7 @@ var supportedScopes = map[string]bool{
 	"phone:read": true, "apps:read": true, "apps:control": true, "apps:install": true, "apps:manage": true,
 	"screen:read": true, "screen:capture": true, "ui:inspect": true, "ui:control": true,
 	"notifications:read": true, "files:read": true, "files:write": true, "files:manage": true,
-	"media:read": true, "media:play": true, "sms:read": true, "sms:send": true,
+	"media:read": true, "media:play": true, "media:manage": true, "sms:read": true, "sms:send": true,
 	"calls:read": true, "contacts:read": true, "contacts:write": true, "apps:export": true,
 	"browser:control": true, "offline_access": true,
 }

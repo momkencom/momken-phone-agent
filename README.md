@@ -154,7 +154,7 @@ The HTTP MCP endpoint now supports the MCP OAuth authorization discovery flow:
 - Access tokens are stored as SHA-256 hashes in PostgreSQL. The MCP resource validates token expiry, revocation, and exact audience on each request.
 - The legacy `MOMKEN_MCP_TOKEN` remains available temporarily for existing owner integrations; it is not needed by new OAuth clients.
 
-Supported scopes: `phone:read`, `apps:read`, `apps:control`, `apps:install`, `apps:manage`, `apps:export`, `screen:read`, `screen:capture`, `ui:inspect`, `ui:control`, `notifications:read`, `files:read`, `files:write`, `files:manage`, `media:read`, `media:play`, `sms:read`, `sms:send`, `calls:read`, `contacts:read`, `contacts:write`, and `browser:control`. The server filters `tools/list` and enforces the required scope again for every `tools/call`.
+Supported scopes: `phone:read`, `apps:read`, `apps:control`, `apps:install`, `apps:manage`, `apps:export`, `screen:read`, `screen:capture`, `ui:inspect`, `ui:control`, `notifications:read`, `files:read`, `files:write`, `files:manage`, `media:read`, `media:play`, `media:manage`, `sms:read`, `sms:send`, `calls:read`, `contacts:read`, `contacts:write`, and `browser:control`. The server filters `tools/list` and enforces the required scope again for every `tools/call`.
 
 New testing tools:
 - `get_app_info`: app label, package, version, install/update timestamps and launchability.

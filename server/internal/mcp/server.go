@@ -52,7 +52,7 @@ func (s *Server) authorizeRequest(r *http.Request) ([]string, bool) {
 	return s.validator.ValidateAccessToken(strings.TrimPrefix(header, "Bearer "), s.audience)
 }
 func allScopes() []string {
-	return []string{"phone:read", "apps:read", "apps:control", "apps:install", "apps:manage", "apps:export", "screen:read", "screen:capture", "ui:inspect", "ui:control", "notifications:read", "files:read", "files:write", "files:manage", "media:read", "media:play", "sms:read", "sms:send", "calls:read", "contacts:read", "contacts:write", "browser:control"}
+	return []string{"phone:read", "apps:read", "apps:control", "apps:install", "apps:manage", "apps:export", "screen:read", "screen:capture", "ui:inspect", "ui:control", "notifications:read", "files:read", "files:write", "files:manage", "media:read", "media:play", "media:manage", "sms:read", "sms:send", "calls:read", "contacts:read", "contacts:write", "browser:control"}
 }
 func requiredScope(tool string) string {
 	switch tool {
@@ -84,8 +84,10 @@ func requiredScope(tool string) string {
 		return "files:manage"
 	case "list_media", "open_media":
 		return "media:read"
-	case "play_music", "create_music_playlist":
+	case "play_music":
 		return "media:play"
+	case "create_music_playlist":
+		return "media:manage"
 	case "search_sms":
 		return "sms:read"
 	case "send_sms":
@@ -141,7 +143,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	scopes, authenticated := s.authorizeRequest(r)
 	if !authenticated {
-		w.Header().Set("WWW-Authenticate", "Bearer resource_metadata=\""+s.metadataURL+"\", scope=\"phone:read apps:read apps:control apps:install apps:manage apps:export screen:read screen:capture ui:inspect ui:control notifications:read files:read files:write files:manage media:read media:play sms:read sms:send calls:read contacts:read contacts:write browser:control\"")
+		w.Header().Set("WWW-Authenticate", "Bearer resource_metadata=\""+s.metadataURL+"\", scope=\"phone:read apps:read apps:control apps:install apps:manage apps:export screen:read screen:capture ui:inspect ui:control notifications:read files:read files:write files:manage media:read media:play media:manage sms:read sms:send calls:read contacts:read contacts:write browser:control\"")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

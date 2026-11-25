@@ -59,7 +59,7 @@ func TestNewPhoneFeatureToolsHaveDedicatedScopes(t *testing.T) {
 		"search_sms": "sms:read", "send_sms": "sms:send", "list_call_logs": "calls:read",
 		"search_contacts": "contacts:read", "get_contact": "contacts:read", "save_contact": "contacts:write",
 		"edit_contact": "contacts:write", "delete_contact": "contacts:write", "wait_for_notification": "notifications:read",
-		"list_media": "media:read", "play_music": "media:play", "create_music_playlist": "media:play", "browse_storage": "files:read",
+		"list_media": "media:read", "play_music": "media:play", "create_music_playlist": "media:manage", "browse_storage": "files:read",
 		"upload_file": "files:write", "download_file": "files:read", "move_file": "files:manage", "export_app_apk": "apps:export",
 	}
 	for tool, scope := range cases {
@@ -70,13 +70,13 @@ func TestNewPhoneFeatureToolsHaveDedicatedScopes(t *testing.T) {
 }
 
 func TestPhoneFeatureWriteToolsAppearOnlyWithTheirExplicitScopes(t *testing.T) {
-	scopes := []string{"sms:send", "contacts:write", "media:play", "files:write"}
+	scopes := []string{"sms:send", "contacts:write", "media:manage", "files:write"}
 	s := NewServerWithOAuth("", nil, fakeTokenValidator{scopes: scopes, valid: true}, "https://dev.phone.momken.com/mcp")
 	req := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	req.Header.Set("Authorization", "Bearer scoped-token")
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
-	for _, name := range []string{"send_sms", "save_contact", "edit_contact", "delete_contact", "play_music", "create_music_playlist", "upload_file"} {
+	for _, name := range []string{"send_sms", "save_contact", "edit_contact", "delete_contact", "create_music_playlist", "upload_file"} {
 		if !strings.Contains(rec.Body.String(), `"name":"`+name+`"`) {
 			t.Errorf("expected %s when its explicit write/play scope is granted", name)
 		}
@@ -99,5 +99,24 @@ func TestLegacyOwnerTokenCanDiscoverAll48Tools(t *testing.T) {
 	}
 	if got := len(payload.Result.Tools); got != 48 {
 		t.Fatalf("expected 48 tools, got %d", got)
+	}
+}
+
+func TestMediaPlaylistWriteScopeIsSeparateFromPlaybackScope(t *testing.T) {
+	makeList := func(scopes []string) string {
+		s := NewServerWithOAuth("", nil, fakeTokenValidator{scopes: scopes, valid: true}, "https://dev.phone.momken.com/mcp")
+		req := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		req.Header.Set("Authorization", "Bearer scoped-token")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+	playback := makeList([]string{"media:play"})
+	if !strings.Contains(playback, `"name":"play_music"`) || strings.Contains(playback, `"name":"create_music_playlist"`) {
+		t.Fatalf("playback scope must not grant playlist mutation: %s", playback)
+	}
+	management := makeList([]string{"media:manage"})
+	if !strings.Contains(management, `"name":"create_music_playlist"`) || strings.Contains(management, `"name":"play_music"`) {
+		t.Fatalf("playlist management scope must not grant playback: %s", management)
 	}
 }
