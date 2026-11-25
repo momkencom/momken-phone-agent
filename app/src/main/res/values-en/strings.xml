@@ -51,4 +51,5 @@
     <string name="notifications_denied">App notifications were not allowed.</string>
     <string name="background_permission">Allow unrestricted background operation</string>
     <string name="background_permission_granted">Battery optimization is disabled for this app.</string>
+    <string name="phone_data_permissions">Phone data (contacts, SMS, call history and media)</string>
 </resources>

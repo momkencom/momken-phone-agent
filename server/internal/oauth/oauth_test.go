@@ -44,6 +44,16 @@ func TestNormalizeScopesRejectsUnknownAndDeduplicates(t *testing.T) {
 	}
 }
 
+func TestNormalizeScopesAcceptsNewPhoneFeatureScopes(t *testing.T) {
+	got, err := normalizeScopes("contacts:read contacts:write sms:read sms:send calls:read media:read media:play files:manage apps:export")
+	if err != nil {
+		t.Fatalf("new feature scopes should be supported: %v", err)
+	}
+	if len(got) != 9 {
+		t.Fatalf("expected all 9 feature scopes, got %v", got)
+	}
+}
+
 func TestProtectedResourceMetadataAdvertisesAuthorizationServer(t *testing.T) {
 	s := New(nil, Config{Issuer: "https://dev.phone.momken.com", Resource: "https://dev.phone.momken.com/mcp"})
 	req := httptest.NewRequest("GET", "/.well-known/oauth-protected-resource", nil)
@@ -52,7 +62,7 @@ func TestProtectedResourceMetadataAdvertisesAuthorizationServer(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	for _, value := range []string{"authorization_servers", "https://dev.phone.momken.com", "phone:read", "https://dev.phone.momken.com/mcp"} {
+	for _, value := range []string{"authorization_servers", "https://dev.phone.momken.com", "phone:read", "sms:read", "contacts:write", "media:play", "files:manage", "apps:export", "https://dev.phone.momken.com/mcp"} {
 		if !strings.Contains(rec.Body.String(), value) {
 			t.Fatalf("metadata missing %q: %s", value, rec.Body.String())
 		}

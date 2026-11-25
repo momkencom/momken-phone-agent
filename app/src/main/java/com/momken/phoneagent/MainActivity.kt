@@ -81,6 +81,10 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         message.value = getString(if (granted) R.string.notifications_granted else R.string.notifications_denied)
     }
+    private val phoneDataPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val granted = grants.filterValues { it }.keys.size
+        message.value = if (granted > 0) "تم منح $granted من صلاحيات بيانات الهاتف" else "لم يتم منح صلاحيات بيانات الهاتف"
+    }
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -195,6 +199,7 @@ class MainActivity : ComponentActivity() {
                                         PermissionAction(stringResource(R.string.accessibility)) { showPermissionsDialog.value = false; openPermission(0) }
                                         PermissionAction(stringResource(R.string.notification_permission)) { showPermissionsDialog.value = false; requestNotificationPermission() }
                                         PermissionAction(stringResource(R.string.notifications)) { showPermissionsDialog.value = false; openPermission(1) }
+                                        PermissionAction(stringResource(R.string.phone_data_permissions)) { showPermissionsDialog.value = false; requestPhoneDataPermissions() }
                                         PermissionAction(stringResource(R.string.screen_capture)) { showPermissionsDialog.value = false; requestScreenCaptureFromPermissions() }
                                         PermissionAction(stringResource(R.string.folder_access)) { showPermissionsDialog.value = false; folderPicker.launch(null) }
                                         PermissionAction(stringResource(R.string.device_administration)) { showPermissionsDialog.value = false; requestDeviceAdmin() }
@@ -332,6 +337,25 @@ class MainActivity : ComponentActivity() {
         } catch (error: Exception) {
             message.value = getString(R.string.screen_share_start_failed, error.message ?: "")
         }
+    }
+
+    private fun requestPhoneDataPermissions() {
+        val permissions = mutableListOf(
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.READ_SMS,
+            Manifest.permission.READ_CALL_LOG
+        )
+        if (Build.VERSION.SDK_INT >= 33) {
+            permissions += Manifest.permission.READ_MEDIA_IMAGES
+            permissions += Manifest.permission.READ_MEDIA_VIDEO
+            permissions += Manifest.permission.READ_MEDIA_AUDIO
+            if (Build.VERSION.SDK_INT >= 34) permissions += Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+        } else {
+            permissions += Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        val missing = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) message.value = "صلاحيات بيانات الهاتف مفعّلة بالفعل"
+        else phoneDataPermissions.launch(missing.toTypedArray())
     }
 
     private fun requestNotificationPermission() {

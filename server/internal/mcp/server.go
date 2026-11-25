@@ -52,7 +52,7 @@ func (s *Server) authorizeRequest(r *http.Request) ([]string, bool) {
 	return s.validator.ValidateAccessToken(strings.TrimPrefix(header, "Bearer "), s.audience)
 }
 func allScopes() []string {
-	return []string{"phone:read", "apps:read", "apps:control", "apps:install", "apps:manage", "screen:read", "screen:capture", "ui:inspect", "ui:control", "notifications:read", "files:read", "files:write", "browser:control"}
+	return []string{"phone:read", "apps:read", "apps:control", "apps:install", "apps:manage", "apps:export", "screen:read", "screen:capture", "ui:inspect", "ui:control", "notifications:read", "files:read", "files:write", "files:manage", "media:read", "media:play", "sms:read", "sms:send", "calls:read", "contacts:read", "contacts:write", "browser:control"}
 }
 func requiredScope(tool string) string {
 	switch tool {
@@ -60,6 +60,8 @@ func requiredScope(tool string) string {
 		return "phone:read"
 	case "list_apps", "get_app_info":
 		return "apps:read"
+	case "export_app_apk":
+		return "apps:export"
 	case "open_app":
 		return "apps:control"
 	case "install_app":
@@ -72,10 +74,28 @@ func requiredScope(tool string) string {
 		return "ui:inspect"
 	case "take_screenshot", "wait_for_screen_change":
 		return "screen:capture"
-	case "get_notifications":
+	case "get_notifications", "wait_for_notification":
 		return "notifications:read"
-	case "list_files", "read_file":
+	case "list_files", "read_file", "browse_storage", "download_file":
 		return "files:read"
+	case "upload_file":
+		return "files:write"
+	case "move_file":
+		return "files:manage"
+	case "list_media", "open_media":
+		return "media:read"
+	case "play_music", "create_music_playlist":
+		return "media:play"
+	case "search_sms":
+		return "sms:read"
+	case "send_sms":
+		return "sms:send"
+	case "list_call_logs":
+		return "calls:read"
+	case "search_contacts", "get_contact":
+		return "contacts:read"
+	case "save_contact", "edit_contact", "delete_contact":
+		return "contacts:write"
 	case "open_url":
 		return "browser:control"
 	case "tap", "type_text", "swipe", "long_press", "press_back", "press_home", "click_element", "focus_element", "set_element_text", "scroll":
@@ -121,7 +141,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	scopes, authenticated := s.authorizeRequest(r)
 	if !authenticated {
-		w.Header().Set("WWW-Authenticate", "Bearer resource_metadata=\""+s.metadataURL+"\", scope=\"phone:read apps:read apps:control apps:install apps:manage screen:read screen:capture ui:inspect ui:control notifications:read files:read files:write browser:control\"")
+		w.Header().Set("WWW-Authenticate", "Bearer resource_metadata=\""+s.metadataURL+"\", scope=\"phone:read apps:read apps:control apps:install apps:manage apps:export screen:read screen:capture ui:inspect ui:control notifications:read files:read files:write files:manage media:read media:play sms:read sms:send calls:read contacts:read contacts:write browser:control\"")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -233,6 +253,24 @@ func tools() []map[string]any {
 		{"name": "delete_file", "description": "Delete a file (not a directory) from the selected folder. Requires full_control mode.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"name": str("File name in selected folder")}, "required": []string{"name"}, "additionalProperties": false}},
 		{"name": "rename_file", "description": "Rename a file inside the selected folder. Requires full_control mode.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"name": str("Existing file name"), "newName": str("New file name")}, "required": []string{"name", "newName"}, "additionalProperties": false}},
 		{"name": "create_directory", "description": "Create a subdirectory inside the selected folder. Requires full_control mode.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"name": str("Directory name without path separators")}, "required": []string{"name"}, "additionalProperties": false}},
+		{"name": "browse_storage", "description": "Browse a folder below the storage root explicitly selected by the phone owner, including an SD card or USB drive selected through Android's folder picker.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"path": str("Relative folder path; empty for the selected root")}, "additionalProperties": false}},
+		{"name": "upload_file", "description": "Upload a Base64 file up to 640 KB into the owner-selected folder. Existing files are never overwritten.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"name": str("File name without path separators"), "contentBase64": str("Base64-encoded file content, maximum 640 KB")}, "required": []string{"name", "contentBase64"}, "additionalProperties": false}},
+		{"name": "download_file", "description": "Download a file from the selected folder as Base64, up to 640 KB.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"name": str("Exact file name in selected folder")}, "required": []string{"name"}, "additionalProperties": false}},
+		{"name": "move_file", "description": "Move a file from the selected root into a relative destination folder. Directories are not moved.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"name": str("File name in selected root"), "destinationPath": str("Relative destination folder")}, "required": []string{"name", "destinationPath"}, "additionalProperties": false}},
+		{"name": "list_media", "description": "Search photos, videos or music indexed by Android MediaStore. Requires the corresponding Android media permission.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"mediaType": map[string]any{"type": "string", "enum": []string{"photos", "videos", "music"}}, "query": str("Optional name search"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}, "required": []string{"mediaType"}, "additionalProperties": false}},
+		{"name": "open_media", "description": "Open a photo or video in an Android viewer by MediaStore ID.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"mediaType": map[string]any{"type": "string", "enum": []string{"photos", "videos"}}, "id": map[string]any{"type": "integer", "minimum": 1}}, "required": []string{"mediaType", "id"}, "additionalProperties": false}},
+		{"name": "play_music", "description": "Open an audio track in the Android music player by MediaStore ID; the owner controls playback.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "integer", "minimum": 1}}, "required": []string{"id"}, "additionalProperties": false}},
+		{"name": "search_sms", "description": "Search recent SMS messages by sender or message text. Requires Android READ_SMS permission.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": str("Search text; empty returns recent messages"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}, "additionalProperties": false}},
+		{"name": "send_sms", "description": "Open the Android SMS composer with recipient and draft text. The phone owner must review and tap Send; this tool never sends silently.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"phoneNumber": str("Recipient phone number"), "message": str("SMS body")}, "required": []string{"phoneNumber", "message"}, "additionalProperties": false}},
+		{"name": "list_call_logs", "description": "Search recent call history by phone number or contact name. Requires Android READ_CALL_LOG permission.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": str("Search text; empty returns recent calls"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}, "additionalProperties": false}},
+		{"name": "search_contacts", "description": "Search contacts by display name or phone number. Requires Android READ_CONTACTS permission.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": str("Name or phone number"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}, "additionalProperties": false}},
+		{"name": "get_contact", "description": "Read phone numbers and email addresses for one contact. Requires Android READ_CONTACTS permission.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"contactId": map[string]any{"type": "integer", "minimum": 1}}, "required": []string{"contactId"}, "additionalProperties": false}},
+		{"name": "save_contact", "description": "Open the Android Contacts editor prefilled with a new contact. The phone owner must review and tap Save.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"displayName": str("Contact display name"), "phoneNumber": str("Phone number"), "email": str("Email address")}, "required": []string{"displayName"}, "additionalProperties": false}},
+		{"name": "export_app_apk", "description": "Copy an installed app's APK into the folder selected by the phone owner for backup. System APK export depends on Android storage restrictions.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"packageName": str("Installed Android package name")}, "required": []string{"packageName"}, "additionalProperties": false}},
+		{"name": "wait_for_notification", "description": "Wait for a new phone notification and return it immediately when posted, up to 20 seconds. Requires Notification Access.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"since": map[string]any{"type": "integer", "minimum": 0}, "timeoutMs": map[string]any{"type": "integer", "minimum": 500, "maximum": 20000}}, "additionalProperties": false}},
+		{"name": "create_music_playlist", "description": "Create an Android MediaStore playlist from selected audio IDs and open it in a compatible music player.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"name": str("Playlist name"), "trackIds": map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 100}}, "required": []string{"name", "trackIds"}, "additionalProperties": false}},
+		{"name": "edit_contact", "description": "Open the Android Contacts editor for an existing contact; the owner must review and save changes.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"contactId": map[string]any{"type": "integer", "minimum": 1}}, "required": []string{"contactId"}, "additionalProperties": false}},
+		{"name": "delete_contact", "description": "Open Android's contact deletion confirmation; the owner must confirm the deletion.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"contactId": map[string]any{"type": "integer", "minimum": 1}}, "required": []string{"contactId"}, "additionalProperties": false}},
 	}
 }
 

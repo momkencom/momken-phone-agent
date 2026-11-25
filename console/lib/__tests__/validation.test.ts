@@ -44,6 +44,28 @@ describe("validateToolCall", () => {
     expect(validateToolCall({ name: "create_directory", arguments: { name: "reports" } }).success).toBe(true);
     expect(validateToolCall({ name: "write_file", arguments: { name: "large.txt", content: "x".repeat(1_000_001) } }).success).toBe(false);
   });
+  it("validates storage, media, SMS, call history, contacts and APK export tools", () => {
+    expect(validateToolCall({ name: "browse_storage", arguments: { path: "DCIM" } }).success).toBe(true);
+    expect(validateToolCall({ name: "upload_file", arguments: { name: "backup.bin", contentBase64: "AQID" } }).success).toBe(true);
+    expect(validateToolCall({ name: "download_file", arguments: { name: "backup.bin" } }).success).toBe(true);
+    expect(validateToolCall({ name: "move_file", arguments: { name: "backup.bin", destinationPath: "Documents" } }).success).toBe(true);
+    expect(validateToolCall({ name: "list_media", arguments: { mediaType: "photos", query: "*", limit: 50 } }).success).toBe(true);
+    expect(validateToolCall({ name: "list_media", arguments: { mediaType: "private", query: "*", limit: 50 } }).success).toBe(false);
+    expect(validateToolCall({ name: "open_media", arguments: { mediaType: "videos", id: 7 } }).success).toBe(true);
+    expect(validateToolCall({ name: "play_music", arguments: { id: 12 } }).success).toBe(true);
+    expect(validateToolCall({ name: "search_sms", arguments: { query: "*", limit: 50 } }).success).toBe(true);
+    expect(validateToolCall({ name: "send_sms", arguments: { phoneNumber: "+967700000000", message: "Hello" } }).success).toBe(true);
+    expect(validateToolCall({ name: "list_call_logs", arguments: { query: "*", limit: 50 } }).success).toBe(true);
+    expect(validateToolCall({ name: "search_contacts", arguments: { query: "Ali", limit: 50 } }).success).toBe(true);
+    expect(validateToolCall({ name: "get_contact", arguments: { contactId: 42 } }).success).toBe(true);
+    expect(validateToolCall({ name: "save_contact", arguments: { displayName: "Ali", phoneNumber: "", email: "" } }).success).toBe(true);
+    expect(validateToolCall({ name: "export_app_apk", arguments: { packageName: "com.example.app" } }).success).toBe(true);
+    expect(validateToolCall({ name: "wait_for_notification", arguments: { since: 0, timeoutMs: 15000 } }).success).toBe(true);
+    expect(validateToolCall({ name: "create_music_playlist", arguments: { name: "Favorites", trackIds: [12, 15] } }).success).toBe(true);
+    expect(validateToolCall({ name: "edit_contact", arguments: { contactId: 7 } }).success).toBe(true);
+    expect(validateToolCall({ name: "delete_contact", arguments: { contactId: 7 } }).success).toBe(true);
+    expect(validateToolCall({ name: "upload_file", arguments: { name: "../bad", contentBase64: "AQID" } }).success).toBe(false);
+  });
   it("rejects negative or unreasonable tap coordinates", () => {
     expect(validateToolCall({ name: "tap", arguments: { x: -1, y: 10001 } }).success).toBe(false);
   });

@@ -39,6 +39,27 @@ const schemas = {
   delete_file: z.object({ name: z.string().trim().min(1).max(255).refine((v) => !/[\\/]/.test(v) && v !== "." && v !== "..") }).strict(),
   rename_file: z.object({ name: z.string().trim().min(1).max(255).refine((v) => !/[\\/]/.test(v) && v !== "." && v !== ".."), newName: z.string().trim().min(1).max(255).refine((v) => !/[\\/]/.test(v) && v !== "." && v !== "..") }).strict(),
   create_directory: z.object({ name: z.string().trim().min(1).max(255).refine((v) => !/[\\/]/.test(v) && v !== "." && v !== "..") }).strict(),
+  browse_storage: z.object({ path: z.string().max(500) }).strict(),
+  upload_file: z.object({ name: z.string().trim().min(1).max(255).refine((v) => !/[\\/]/.test(v) && v !== "." && v !== ".."), contentBase64: z.string().min(1).max(1_048_600) }).strict(),
+  download_file: z.object({ name: z.string().trim().min(1).max(255).refine((v) => !/[\\/]/.test(v) && v !== "." && v !== "..") }).strict(),
+  move_file: z.object({ name: z.string().trim().min(1).max(255).refine((v) => !/[\\/]/.test(v) && v !== "." && v !== ".."), destinationPath: z.string().max(500) }).strict(),
+  list_media: z.object({ mediaType: z.enum(["photos", "videos", "music"]), query: z.string().max(200), limit: z.number().int().min(1).max(100) }).strict(),
+  open_media: z.object({ mediaType: z.enum(["photos", "videos"]), id: z.number().int().positive() }).strict(),
+  play_music: z.object({ id: z.number().int().positive() }).strict(),
+  search_sms: z.object({ query: z.string().max(200), limit: z.number().int().min(1).max(100) }).strict(),
+  send_sms: z.object({ phoneNumber: z.string().trim().min(3).max(40), message: z.string().trim().min(1).max(4000) }).strict(),
+  list_call_logs: z.object({ query: z.string().max(200), limit: z.number().int().min(1).max(100) }).strict(),
+  search_contacts: z.object({ query: z.string().max(200), limit: z.number().int().min(1).max(100) }).strict(),
+  get_contact: z.object({ contactId: z.number().int().positive() }).strict(),
+  save_contact: z.object({ displayName: z.string().trim().min(1).max(160), phoneNumber: z.string().max(40).optional(), email: z.string().max(254).optional() }).strict(),
+  export_app_apk: z.object({ packageName: z.string().regex(/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/).max(255) }).strict(),
+  wait_for_notification: z.object({ since: z.number().int().min(0), timeoutMs: z.number().int().min(500).max(20000) }).strict(),
+  create_music_playlist: z.object({ name: z.string().trim().min(1).max(80), trackIds: z.preprocess((value) => {
+    if (typeof value !== "string") return value;
+    try { return JSON.parse(value) as unknown; } catch { return value; }
+  }, z.array(z.number().int().positive()).min(1).max(100)) }).strict(),
+  edit_contact: z.object({ contactId: z.number().int().positive() }).strict(),
+  delete_contact: z.object({ contactId: z.number().int().positive() }).strict(),
 };
 
 const toolCallSchema = z.discriminatedUnion("name", [
@@ -72,6 +93,24 @@ const toolCallSchema = z.discriminatedUnion("name", [
   z.object({ name: z.literal("delete_file"), arguments: schemas.delete_file }).strict(),
   z.object({ name: z.literal("rename_file"), arguments: schemas.rename_file }).strict(),
   z.object({ name: z.literal("create_directory"), arguments: schemas.create_directory }).strict(),
+  z.object({ name: z.literal("browse_storage"), arguments: schemas.browse_storage }).strict(),
+  z.object({ name: z.literal("upload_file"), arguments: schemas.upload_file }).strict(),
+  z.object({ name: z.literal("download_file"), arguments: schemas.download_file }).strict(),
+  z.object({ name: z.literal("move_file"), arguments: schemas.move_file }).strict(),
+  z.object({ name: z.literal("list_media"), arguments: schemas.list_media }).strict(),
+  z.object({ name: z.literal("open_media"), arguments: schemas.open_media }).strict(),
+  z.object({ name: z.literal("play_music"), arguments: schemas.play_music }).strict(),
+  z.object({ name: z.literal("search_sms"), arguments: schemas.search_sms }).strict(),
+  z.object({ name: z.literal("send_sms"), arguments: schemas.send_sms }).strict(),
+  z.object({ name: z.literal("list_call_logs"), arguments: schemas.list_call_logs }).strict(),
+  z.object({ name: z.literal("search_contacts"), arguments: schemas.search_contacts }).strict(),
+  z.object({ name: z.literal("get_contact"), arguments: schemas.get_contact }).strict(),
+  z.object({ name: z.literal("save_contact"), arguments: schemas.save_contact }).strict(),
+  z.object({ name: z.literal("export_app_apk"), arguments: schemas.export_app_apk }).strict(),
+  z.object({ name: z.literal("wait_for_notification"), arguments: schemas.wait_for_notification }).strict(),
+  z.object({ name: z.literal("create_music_playlist"), arguments: schemas.create_music_playlist }).strict(),
+  z.object({ name: z.literal("edit_contact"), arguments: schemas.edit_contact }).strict(),
+  z.object({ name: z.literal("delete_contact"), arguments: schemas.delete_contact }).strict(),
 ]);
 
 export type AllowedToolName = keyof typeof schemas;

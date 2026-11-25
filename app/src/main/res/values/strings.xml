@@ -51,4 +51,5 @@
     <string name="notifications_denied">لم يتم السماح بإشعارات التطبيق.</string>
     <string name="background_permission">السماح بالعمل في الخلفية دون تقييد البطارية</string>
     <string name="background_permission_granted">تم استثناء التطبيق من تحسين البطارية.</string>
+    <string name="phone_data_permissions">بيانات الهاتف (جهات الاتصال والرسائل وسجل المكالمات والوسائط)</string>
 </resources>

@@ -17,10 +17,23 @@ class NotificationCaptureService : NotificationListenerService() {
             recent.removeAll { it.packageName == safe.packageName && it.postedAt == safe.postedAt }
             recent.add(0, safe)
             while (recent.size > 100) recent.removeAt(recent.lastIndex)
+            synchronized(notificationMonitor) { notificationMonitor.notifyAll() }
         }
     }
     companion object {
         private val recent = CopyOnWriteArrayList<CapturedNotification>()
+        private val notificationMonitor = java.lang.Object()
         fun snapshot(): List<CapturedNotification> = recent.toList()
+        fun waitForNewerThan(timestamp: Long, timeoutMs: Long): CapturedNotification? {
+            val deadline = System.currentTimeMillis() + timeoutMs.coerceIn(500, 20000)
+            synchronized(notificationMonitor) {
+                while (true) {
+                    recent.firstOrNull { it.postedAt > timestamp }?.let { return it }
+                    val remaining = deadline - System.currentTimeMillis()
+                    if (remaining <= 0) return null
+                    notificationMonitor.wait(remaining)
+                }
+            }
+        }
     }
 }
