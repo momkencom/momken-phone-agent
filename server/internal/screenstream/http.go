@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -14,16 +15,31 @@ type TokenValidator interface {
 	ValidateAccessToken(token, audience string) ([]string, bool)
 }
 
+type DeviceAuthenticator interface {
+	DeviceIDForToken(token string) (string, bool)
+}
+
 type HTTPHandler struct {
 	registry    *Registry
 	signaling   *SignalingHandler
 	validator   TokenValidator
 	audience    string
 	legacyToken string
+	devices     DeviceAuthenticator
 }
 
 func NewHTTPHandler(registry *Registry, hub *Hub, validator TokenValidator, audience, legacyToken string) *HTTPHandler {
 	return &HTTPHandler{registry: registry, signaling: NewSignalingHandler(registry, hub), validator: validator, audience: audience, legacyToken: legacyToken}
+}
+
+func (h *HTTPHandler) SetDeviceAuthenticator(auth DeviceAuthenticator) { h.devices = auth }
+
+func bearerToken(r *http.Request) string {
+	header := r.Header.Get("Authorization")
+	if !strings.HasPrefix(header, "Bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
 }
 
 func (h *HTTPHandler) owner(r *http.Request) (string, bool) {
@@ -59,20 +75,52 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/screenstream/signal":
 		h.signaling.ServeHTTP(w, r)
+	case r.URL.Path == "/screenstream/device-ticket" && r.Method == http.MethodGet:
+		if h.devices == nil {
+			http.Error(w, "device authentication unavailable", http.StatusUnauthorized)
+			return
+		}
+		token := bearerToken(r)
+		deviceID, ok := h.devices.DeviceIDForToken(token)
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		id, ticket, ok := h.registry.TakeDeviceTicket(deviceID, time.Now().UTC())
+		if !ok {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"sessionId": id, "deviceTicket": ticket})
 	case r.URL.Path == "/screenstream/sessions" && r.Method == http.MethodPost:
 		owner, ok := h.owner(r)
 		if !ok {
 			http.Error(w, "unauthorized or missing screen:capture scope", http.StatusUnauthorized)
 			return
 		}
-		session, err := h.registry.Create(owner, time.Now().UTC())
+		var body struct {
+			DeviceID string `json:"device_id"`
+		}
+		if r.Body != nil {
+			err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+			if err != nil && err != io.EOF {
+				http.Error(w, "invalid session request", http.StatusBadRequest)
+				return
+			}
+		}
+		if len(body.DeviceID) > 128 {
+			http.Error(w, "invalid device id", http.StatusBadRequest)
+			return
+		}
+		session, err := h.registry.CreateForDevice(owner, body.DeviceID, time.Now().UTC())
 		if err != nil {
 			http.Error(w, "could not create screen session", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(session)
+		_ = json.NewEncoder(w).Encode(map[string]any{"sessionId": session.ID, "viewerTicket": session.ViewerTicket, "expiresAt": session.ExpiresAt})
 	case strings.HasPrefix(r.URL.Path, "/screenstream/sessions/") && r.Method == http.MethodDelete:
 		owner, ok := h.owner(r)
 		if !ok {

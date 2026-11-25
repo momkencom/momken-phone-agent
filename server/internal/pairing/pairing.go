@@ -477,6 +477,16 @@ func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// DeviceIDForToken resolves an active paired-device bearer token without exposing its stored hash.
+func (s *Service) DeviceIDForToken(token string) (string, bool) {
+	if token == "" || s.db == nil {
+		return "", false
+	}
+	var deviceID string
+	err := s.db.QueryRow(`SELECT device_id FROM phone_device_credentials WHERE token_hash=$1 AND revoked_at IS NULL`, tokenHash(token)).Scan(&deviceID)
+	return deviceID, err == nil && deviceID != ""
+}
+
 func (s *Service) LoadActiveTokens() error {
 	rows, err := s.db.Query(`SELECT token_hash FROM phone_device_credentials WHERE revoked_at IS NULL`)
 	if err != nil {

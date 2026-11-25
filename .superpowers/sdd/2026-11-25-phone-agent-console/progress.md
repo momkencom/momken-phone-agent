@@ -212,3 +212,14 @@ Final: minor (deferred): Authenticated end-to-end MCP tool execution from the li
 - Deployed the rebuilt Go backend and restarted `momken-phone-agent.service`; service is active and `/healthz` returns HTTP 200. Public HTTPS checks confirmed session creation without credentials returns 401, and signaling with invalid tickets returns 401. The public route is now correctly proxied to the Go backend.
 - Build environment caveat: the `momken-build` lock file was root-owned/read-only for the `barakanid` account and the shared Go cache under `/root/.cache` is not writable by that account. The lock file permissions were corrected; tests were run with an isolated temporary Go cache during this tranche. The wrapper/cache ownership should be normalized before the next Android/Go release build.
 - This is signaling/session infrastructure only. **Actual mirroring is not yet functional**: Android does not yet receive the device ticket or establish a WebRTC PeerConnection; no Android MediaProjection-to-WebRTC video track, browser viewer, STUN/TURN configuration, playback-audio capture, or audio transport exists. Continue with device ticket delivery and Android/browser PeerConnection integration before claiming live mirroring.
+
+
+## 2026-11-25 — Secure WebRTC device-ticket handoff
+
+- Added device-bound session creation in the screen-stream registry. A session can be associated with the exact `device_id` of a previously paired Android agent.
+- Added one-time pending ticket delivery: `GET /screenstream/device-ticket` authenticates the bearer token against active `phone_device_credentials` rows, resolves the registered device ID, and returns only that device's pending session ticket. Delivery is single-use and does not consume the WebSocket ticket; the WebSocket role claim remains a separate one-time operation. Expired sessions are discarded.
+- Changed browser session creation responses to return only `sessionId`, `viewerTicket`, and `expiresAt`; the device ticket is never exposed in the browser response. Session creation accepts `device_id` in its JSON body.
+- Added tests for device binding, one-time delivery, expiry, malformed request rejection, and browser/device ticket separation. The registry discards the plaintext device ticket immediately after delivery and retains only its hash for WebSocket claim. RED was confirmed when the new registry API did not compile; GREEN: focused screenstream tests, full Go suite, and race tests for screenstream/pairing passed.
+- Repaired the `momken-build` lock path after confirming no process held the old lock file. Recreated the lock file with mode 0666; `momken-build -- true` now acquires it successfully.
+- A full Go suite initially showed one intermittent WebSocket relay timeout; the isolated relay test passed, and subsequent full suite plus race tests passed.
+- Android ticket polling and actual WebRTC peer connections are not yet implemented. No APK was rebuilt in this tranche.

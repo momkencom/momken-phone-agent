@@ -35,9 +35,12 @@ type ticket struct {
 }
 
 type sessionState struct {
-	owner     string
-	expiresAt time.Time
-	tickets   map[Role]ticket
+	owner           string
+	deviceID        string
+	deviceTicket    string
+	ticketDelivered bool
+	expiresAt       time.Time
+	tickets         map[Role]ticket
 }
 
 type Registry struct {
@@ -58,6 +61,10 @@ func randomToken(bytes int) (string, error) {
 func digest(value string) [32]byte { return sha256.Sum256([]byte(value)) }
 
 func (r *Registry) Create(owner string, now time.Time) (Session, error) {
+	return r.CreateForDevice(owner, "", now)
+}
+
+func (r *Registry) CreateForDevice(owner, deviceID string, now time.Time) (Session, error) {
 	if owner == "" {
 		return Session{}, errors.New("session owner is required")
 	}
@@ -74,7 +81,7 @@ func (r *Registry) Create(owner string, now time.Time) (Session, error) {
 		return Session{}, err
 	}
 	expires := now.Add(SessionTTL)
-	state := &sessionState{owner: owner, expiresAt: expires, tickets: map[Role]ticket{
+	state := &sessionState{owner: owner, deviceID: deviceID, deviceTicket: device, expiresAt: expires, tickets: map[Role]ticket{
 		RoleDevice: {role: RoleDevice, hash: digest(device)},
 		RoleViewer: {role: RoleViewer, hash: digest(viewer)},
 	}}
@@ -87,6 +94,29 @@ func (r *Registry) Create(owner string, now time.Time) (Session, error) {
 	r.sessions[id] = state
 	r.mu.Unlock()
 	return Session{ID: id, DeviceTicket: device, ViewerTicket: viewer, ExpiresAt: expires}, nil
+}
+
+// TakeDeviceTicket hands a pending device ticket to the matching paired device once.
+// Delivery does not consume the WebSocket ticket; Claim does that separately.
+func (r *Registry) TakeDeviceTicket(deviceID string, now time.Time) (string, string, bool) {
+	if deviceID == "" {
+		return "", "", false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, state := range r.sessions {
+		if !now.Before(state.expiresAt) {
+			delete(r.sessions, id)
+			continue
+		}
+		if state.deviceID == deviceID && !state.ticketDelivered && state.deviceTicket != "" {
+			state.ticketDelivered = true
+			ticket := state.deviceTicket
+			state.deviceTicket = ""
+			return id, ticket, true
+		}
+	}
+	return "", "", false
 }
 
 // Claim validates a role-bound, short-lived ticket and atomically consumes it.

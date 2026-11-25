@@ -32,6 +32,39 @@ func TestSessionTicketsAreRoleBoundAndSingleUse(t *testing.T) {
 	}
 }
 
+func TestDeviceTicketIsDeliveredOnlyToItsPairedDeviceAndOnlyOnce(t *testing.T) {
+	registry := NewRegistry()
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	session, err := registry.CreateForDevice("owner-1", "device-1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := registry.TakeDeviceTicket("device-2", now); ok {
+		t.Fatal("a different paired device must not receive this session ticket")
+	}
+	gotID, gotTicket, ok := registry.TakeDeviceTicket("device-1", now)
+	if !ok || gotID != session.ID || gotTicket != session.DeviceTicket {
+		t.Fatal("the paired device should receive its session ticket")
+	}
+	if _, _, ok := registry.TakeDeviceTicket("device-1", now); ok {
+		t.Fatal("the device ticket must only be delivered once")
+	}
+	if err := registry.Claim(session.ID, RoleDevice, gotTicket, now); err != nil {
+		t.Fatalf("delivered ticket should still authorize the device websocket: %v", err)
+	}
+}
+
+func TestDeviceTicketDeliveryExpiresWithSession(t *testing.T) {
+	registry := NewRegistry()
+	now := time.Now().UTC()
+	if _, err := registry.CreateForDevice("owner-1", "device-1", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := registry.TakeDeviceTicket("device-1", now.Add(SessionTTL+time.Second)); ok {
+		t.Fatal("expired device ticket must not be delivered")
+	}
+}
+
 func TestSessionTicketsExpire(t *testing.T) {
 	registry := NewRegistry()
 	now := time.Now().UTC()
