@@ -171,3 +171,9 @@ Device policy remains authoritative: OAuth permission cannot bypass the phone's 
 - Added `wait_for_screen_change` for bounded visual frame-change detection (up to 20 seconds), returning the changed JPEG frame.
 - The new read-only inspection commands remain available in read-only mode; visual screen-change waiting requires full control and an active MediaProjection session.
 - Test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
+
+## WebRTC screen-streaming signaling groundwork (2026-11-25)
+
+The Go backend now exposes owner-authorized short-lived screen-stream sessions (`POST /screenstream/sessions`, requiring `screen:capture`) and owner-bound revocation (`DELETE /screenstream/sessions/{id}`). Each session issues independent, single-use, role-bound device and viewer tickets with a two-minute expiry. The WebSocket endpoint `/screenstream/signal` consumes those tickets and relays only SDP offer/answer and ICE-candidate messages between the two peers; same-origin checks and a 256 KiB message limit are enforced. Nginx proxies `/screenstream/` with WebSocket upgrades.
+
+This is signaling infrastructure, not a working screen-mirroring feature yet. Device-ticket delivery to Android, Android WebRTC PeerConnection and MediaProjection video track, browser viewer, STUN/TURN, and internal playback audio capture/transport are still outstanding. Do not describe the current build as live WebRTC mirroring.

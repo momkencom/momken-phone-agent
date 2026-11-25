@@ -1,0 +1,169 @@
+package screenstream
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+const maxSignalMessage = 256 << 10
+
+var ErrInvalidSignal = errors.New("unsupported or invalid signaling message")
+
+type SignalMessage struct {
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
+func ValidateSignalMessage(message SignalMessage) error {
+	switch message.Type {
+	case "offer", "answer", "ice-candidate":
+	default:
+		return ErrInvalidSignal
+	}
+	if len(message.Data) == 0 || len(message.Data) > maxSignalMessage || !json.Valid(message.Data) || message.Data[0] != '{' {
+		return ErrInvalidSignal
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(message.Data, &object); err != nil || len(object) == 0 {
+		return ErrInvalidSignal
+	}
+	return nil
+}
+
+type peer struct {
+	conn *websocket.Conn
+	mu   sync.Mutex
+}
+
+func (p *peer) write(message SignalMessage) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.conn.WriteJSON(message)
+}
+
+type Hub struct {
+	mu    sync.RWMutex
+	peers map[string]map[Role]*peer
+}
+
+func NewHub() *Hub { return &Hub{peers: make(map[string]map[Role]*peer)} }
+
+func (h *Hub) register(sessionID string, role Role, conn *websocket.Conn) *peer {
+	p := &peer{conn: conn}
+	h.mu.Lock()
+	if h.peers[sessionID] == nil {
+		h.peers[sessionID] = make(map[Role]*peer)
+	}
+	previous := h.peers[sessionID][role]
+	h.peers[sessionID][role] = p
+	h.mu.Unlock()
+	if previous != nil {
+		_ = previous.conn.Close()
+	}
+	return p
+}
+
+func (h *Hub) unregister(sessionID string, role Role, current *peer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	room := h.peers[sessionID]
+	if room == nil || room[role] != current {
+		return
+	}
+	delete(room, role)
+	if len(room) == 0 {
+		delete(h.peers, sessionID)
+	}
+}
+
+func (h *Hub) forward(sessionID string, sender Role, message SignalMessage) error {
+	h.mu.RLock()
+	room := h.peers[sessionID]
+	var recipient *peer
+	if room != nil {
+		if sender == RoleDevice {
+			recipient = room[RoleViewer]
+		} else {
+			recipient = room[RoleDevice]
+		}
+	}
+	h.mu.RUnlock()
+	if recipient == nil {
+		return nil
+	}
+	return recipient.write(message)
+}
+
+type SignalingHandler struct {
+	registry *Registry
+	hub      *Hub
+	upgrader websocket.Upgrader
+}
+
+func NewSignalingHandler(registry *Registry, hub *Hub) *SignalingHandler {
+	return &SignalingHandler{registry: registry, hub: hub, upgrader: websocket.Upgrader{
+		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		CheckOrigin: sameOrigin,
+	}}
+}
+
+func sameOrigin(r *http.Request) bool {
+	raw := r.Header.Get("Origin")
+	if raw == "" {
+		return false
+	}
+	origin, err := url.Parse(raw)
+	return err == nil && origin.Host != "" && strings.EqualFold(origin.Host, r.Host) && (origin.Scheme == "https" || origin.Scheme == "http")
+}
+
+func (s *SignalingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	sessionID := strings.TrimSpace(r.URL.Query().Get("session"))
+	ticket := r.URL.Query().Get("ticket")
+	role := Role(r.URL.Query().Get("role"))
+	if !sameOrigin(r) {
+		http.Error(w, "origin not allowed", http.StatusForbidden)
+		return
+	}
+	if sessionID == "" || ticket == "" || (role != RoleDevice && role != RoleViewer) {
+		http.Error(w, "invalid session credentials", http.StatusUnauthorized)
+		return
+	}
+	if err := s.registry.Claim(sessionID, role, ticket, time.Now().UTC()); err != nil {
+		http.Error(w, "invalid session credentials", http.StatusUnauthorized)
+		return
+	}
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	current := s.hub.register(sessionID, role, conn)
+	defer func() { s.hub.unregister(sessionID, role, current); _ = conn.Close() }()
+	conn.SetReadLimit(maxSignalMessage)
+	_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(90 * time.Second)) })
+	for {
+		var message SignalMessage
+		if err := conn.ReadJSON(&message); err != nil {
+			return
+		}
+		if err := ValidateSignalMessage(message); err != nil {
+			_ = conn.WriteJSON(map[string]string{"type": "error", "message": "invalid signaling message"})
+			continue
+		}
+		if err := s.hub.forward(sessionID, role, message); err != nil {
+			return
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+	}
+}

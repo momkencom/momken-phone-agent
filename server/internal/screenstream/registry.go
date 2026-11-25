@@ -3,6 +3,7 @@ package screenstream
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"sync"
@@ -105,7 +106,7 @@ func (r *Registry) Claim(id string, role Role, value string, now time.Time) erro
 	}
 	issued, ok := state.tickets[role]
 	provided := digest(value)
-	if !ok || issued.used || issued.hash != provided {
+	if !ok || issued.used || subtle.ConstantTimeCompare(issued.hash[:], provided[:]) != 1 {
 		return ErrInvalidTicket
 	}
 	issued.used = true

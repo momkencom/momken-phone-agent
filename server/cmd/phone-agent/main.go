@@ -8,6 +8,7 @@ import (
 	"momken-phone-agent/server/internal/oauth"
 	"momken-phone-agent/server/internal/pairing"
 	"momken-phone-agent/server/internal/relay"
+	"momken-phone-agent/server/internal/screenstream"
 	"net/http"
 	"os"
 	"strings"
@@ -79,10 +80,13 @@ func main() {
 		log.Fatalf("migrate OAuth store: %v", err)
 	}
 	mcpServer := mcp.NewServerWithOAuth(mcpToken, r, oauthService, resource)
+	streamRegistry := screenstream.NewRegistry()
+	streamHandler := screenstream.NewHTTPHandler(streamRegistry, screenstream.NewHub(), oauthService, resource, mcpToken)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpServer.Handler())
 	mux.Handle("/healthz", mcpServer.Handler())
 	mux.Handle("/agent/", r.Handler())
+	mux.Handle("/screenstream/", streamHandler)
 	mux.Handle("/device/", pairingService.Handler())
 	mux.Handle("/", oauthService.Handler())
 	addr := os.Getenv("LISTEN_ADDR")
