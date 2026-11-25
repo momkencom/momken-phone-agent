@@ -174,3 +174,15 @@ Final: minor (deferred): Authenticated end-to-end MCP tool execution from the li
 - Tests: Go suite passed (`mcp`, `oauth`, `pairing`, `relay`); console Vitest passed 8 files / 27 tests with 15-second test timeout, and `tsc --noEmit` passed; Android unit tests passed 6 suites / 21 tests (including control-mode policy).
 - Version bumped to Android `versionCode=10`, `versionName=0.2.0`; arm64 release build started through `momken-build`.
 - Not yet implemented in this tranche: WebRTC screen mirroring with audio/30fps and Auto/HD/Smooth; in-console photo/video streaming; full-size contacts/media browser screens; persistent server-push notification channel; chunked large-file transfer. Existing screenshot capture remains request/response, notifications use up to 20-second long polling, and media opens in Android apps. No live device-side permission or media test was possible because no physical phone session was connected during server-side validation.
+
+## 2026-11-25 — v0.2.0 build and deployment
+
+- Android arm64 release build completed successfully with `momken-build -- ./gradlew assembleRelease --no-daemon` (13m 7s). Release lint passed; compiler reported deprecation warnings only.
+- Verified output metadata: `com.momken.phoneagent`, versionCode 10, versionName 0.2.0, ABI filter `arm64-v8a` only.
+- Zipaligned and signed the APK using the same Android debug signing certificate as the previous v0.1.9 test APK (SHA-256 `c1022deead13e36a7dd25cd9f4555b96a0599df61ccb7dc64140b5b7b860e2ff`). `apksigner verify` passed.
+- Published `https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.0.apk`; public download returned HTTP 200 and downloaded SHA-256 matched the server artifact (`81472fca310c940cd27b822bb7f20e0e4a16b8b6b6cdb8647ab4f9713c22d050`).
+- Built the Go backend with `momken-build -- go build -buildvcs=false -o momken-phone-agent ./cmd/phone-agent` (VCS stamping disabled because the build ran as root against a user-owned Git repository). Built the Next.js console with `momken-build -- npm run build`; production build and TypeScript checks passed.
+- Restarted `momken-phone-agent.service` and `momken-phone-console.service`. Both are active; backend healthz returns `ok`; console returns HTTP 200 locally.
+- Public OAuth metadata advertises authorization_code + refresh_token and all new scopes, including `media:manage`. Unauthenticated POST to `/mcp` returns HTTP 401 with the protected-resource metadata URL and the expanded scope list. Authenticated owner `tools/list` returns exactly 48 tools; new tool names are present.
+- OAuth feature scopes include a separate `media:manage` grant for playlist creation, distinct from `media:play`.
+- Remaining feature work: actual WebRTC screen mirroring with audio and quality presets, in-console media streaming and full-size contacts/media screens, persistent notification push, and chunked transfers for files larger than 640 KB. No real phone was connected for on-device validation; APK is published for the owner to install and grant permissions.
