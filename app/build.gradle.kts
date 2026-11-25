@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.momken.phoneagent"
     compileSdk = 36
-    defaultConfig { applicationId = "com.momken.phoneagent"; minSdk = 26; targetSdk = 35; versionCode = 11; versionName = "0.2.1"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "com.momken.phoneagent"; minSdk = 26; targetSdk = 35; versionCode = 12; versionName = "0.2.2"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildTypes { release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
     splits { abi { isEnable = true; reset(); include("arm64-v8a"); isUniversalApk = false } }
     buildFeatures { compose = true }
@@ -27,6 +27,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.github.webrtc-sdk:android:150.7871.08")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.core:core-ktx:1.17.0")
     debugImplementation("androidx.compose.ui:ui-tooling")

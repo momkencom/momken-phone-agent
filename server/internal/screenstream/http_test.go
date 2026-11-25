@@ -8,11 +8,17 @@ import (
 	"testing"
 )
 
+type ambiguousDeviceAuthenticator struct{}
+
+func (ambiguousDeviceAuthenticator) DeviceIDForToken(string) (string, bool) { return "", false }
+func (ambiguousDeviceAuthenticator) SingleActiveDeviceID() (string, bool)   { return "", false }
+
 type fakeDeviceAuthenticator struct{}
 
 func (fakeDeviceAuthenticator) DeviceIDForToken(token string) (string, bool) {
 	return "device-1", token == "device-token"
 }
+func (fakeDeviceAuthenticator) SingleActiveDeviceID() (string, bool) { return "device-1", true }
 
 type fakeValidator struct {
 	scopes []string
@@ -66,6 +72,74 @@ func TestCreateScreenSessionRejectsMalformedJSON(t *testing.T) {
 	handler.ServeHTTP(result, request)
 	if result.Code != http.StatusBadRequest {
 		t.Fatalf("malformed JSON should return 400, got %d", result.Code)
+	}
+}
+
+func TestPairedDeviceCanResolveItsOwnDeviceID(t *testing.T) {
+	handler := NewHTTPHandler(NewRegistry(), NewHub(), nil, "", "")
+	handler.SetDeviceAuthenticator(fakeDeviceAuthenticator{})
+	request := httptest.NewRequest(http.MethodGet, "/screenstream/device", nil)
+	request.Header.Set("Authorization", "Bearer device-token")
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, request)
+	if result.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", result.Code)
+	}
+	var payload struct {
+		DeviceID string `json:"deviceId"`
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.DeviceID != "device-1" {
+		t.Fatalf("unexpected device ID %q", payload.DeviceID)
+	}
+}
+
+func TestLegacyRelayCredentialResolvesOnlyActivePairedDevice(t *testing.T) {
+	handler := NewHTTPHandler(NewRegistry(), NewHub(), nil, "", "")
+	handler.SetDeviceAuthenticator(fakeDeviceAuthenticator{})
+	handler.SetLegacyDeviceToken("relay-legacy")
+	request := httptest.NewRequest(http.MethodGet, "/screenstream/device", nil)
+	request.Header.Set("Authorization", "Bearer relay-legacy")
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, request)
+	if result.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", result.Code)
+	}
+	var payload struct {
+		DeviceID string `json:"deviceId"`
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.DeviceID != "device-1" {
+		t.Fatalf("unexpected device ID %q", payload.DeviceID)
+	}
+}
+
+func TestLegacyRelayCredentialFailsClosedWhenMultipleDevicesAreActive(t *testing.T) {
+	handler := NewHTTPHandler(NewRegistry(), NewHub(), nil, "", "")
+	handler.SetDeviceAuthenticator(ambiguousDeviceAuthenticator{})
+	handler.SetLegacyDeviceToken("relay-legacy")
+	request := httptest.NewRequest(http.MethodGet, "/screenstream/device", nil)
+	request.Header.Set("Authorization", "Bearer relay-legacy")
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, request)
+	if result.Code != http.StatusUnauthorized {
+		t.Fatalf("ambiguous device lookup must fail closed, got %d", result.Code)
+	}
+}
+
+func TestDeviceIDLookupRejectsInvalidCredential(t *testing.T) {
+	handler := NewHTTPHandler(NewRegistry(), NewHub(), nil, "", "")
+	handler.SetDeviceAuthenticator(fakeDeviceAuthenticator{})
+	request := httptest.NewRequest(http.MethodGet, "/screenstream/device", nil)
+	request.Header.Set("Authorization", "Bearer invalid")
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, request)
+	if result.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", result.Code)
 	}
 }
 

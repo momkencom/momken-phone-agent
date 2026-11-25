@@ -70,6 +70,30 @@ func (h *Hub) register(sessionID string, role Role, conn *websocket.Conn) *peer 
 	return p
 }
 
+func (h *Hub) closeSession(sessionID string) {
+	h.mu.Lock()
+	room := h.peers[sessionID]
+	delete(h.peers, sessionID)
+	h.mu.Unlock()
+	for _, connected := range room {
+		_ = connected.conn.Close()
+	}
+}
+
+func (h *Hub) notifyViewerReady(sessionID string) {
+	h.mu.RLock()
+	room := h.peers[sessionID]
+	var viewer, device *peer
+	if room != nil {
+		viewer = room[RoleViewer]
+		device = room[RoleDevice]
+	}
+	h.mu.RUnlock()
+	if viewer != nil && device != nil {
+		_ = viewer.write(SignalMessage{Type: "peer-ready", Data: json.RawMessage(`{}`)})
+	}
+}
+
 func (h *Hub) unregister(sessionID string, role Role, current *peer) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -123,6 +147,8 @@ func sameOrigin(r *http.Request) bool {
 	return err == nil && origin.Host != "" && strings.EqualFold(origin.Host, r.Host) && (origin.Scheme == "https" || origin.Scheme == "http")
 }
 
+func (s *SignalingHandler) CloseSession(sessionID string) { s.hub.closeSession(sessionID) }
+
 func (s *SignalingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -148,10 +174,30 @@ func (s *SignalingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current := s.hub.register(sessionID, role, conn)
-	defer func() { s.hub.unregister(sessionID, role, current); _ = conn.Close() }()
+	s.hub.notifyViewerReady(sessionID)
+	pingDone := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(25 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pingDone:
+				return
+			case <-ticker.C:
+				if err := conn.WriteControl(websocket.PingMessage, []byte("keepalive"), time.Now().Add(5*time.Second)); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	defer func() { close(pingDone); s.hub.unregister(sessionID, role, current); _ = conn.Close() }()
 	conn.SetReadLimit(maxSignalMessage)
 	_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(90 * time.Second)) })
+	conn.SetPingHandler(func(data string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+		return conn.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
+	})
 	for {
 		var message SignalMessage
 		if err := conn.ReadJSON(&message); err != nil {

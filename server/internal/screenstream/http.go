@@ -17,15 +17,17 @@ type TokenValidator interface {
 
 type DeviceAuthenticator interface {
 	DeviceIDForToken(token string) (string, bool)
+	SingleActiveDeviceID() (string, bool)
 }
 
 type HTTPHandler struct {
-	registry    *Registry
-	signaling   *SignalingHandler
-	validator   TokenValidator
-	audience    string
-	legacyToken string
-	devices     DeviceAuthenticator
+	registry          *Registry
+	signaling         *SignalingHandler
+	validator         TokenValidator
+	audience          string
+	legacyToken       string
+	legacyDeviceToken string
+	devices           DeviceAuthenticator
 }
 
 func NewHTTPHandler(registry *Registry, hub *Hub, validator TokenValidator, audience, legacyToken string) *HTTPHandler {
@@ -33,6 +35,7 @@ func NewHTTPHandler(registry *Registry, hub *Hub, validator TokenValidator, audi
 }
 
 func (h *HTTPHandler) SetDeviceAuthenticator(auth DeviceAuthenticator) { h.devices = auth }
+func (h *HTTPHandler) SetLegacyDeviceToken(token string)               { h.legacyDeviceToken = token }
 
 func bearerToken(r *http.Request) string {
 	header := r.Header.Get("Authorization")
@@ -75,6 +78,22 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/screenstream/signal":
 		h.signaling.ServeHTTP(w, r)
+	case r.URL.Path == "/screenstream/device" && r.Method == http.MethodGet:
+		if h.devices == nil {
+			http.Error(w, "device authentication unavailable", http.StatusUnauthorized)
+			return
+		}
+		token := bearerToken(r)
+		deviceID, ok := h.devices.DeviceIDForToken(token)
+		if !ok && h.legacyDeviceToken != "" && len(token) == len(h.legacyDeviceToken) && subtle.ConstantTimeCompare([]byte(token), []byte(h.legacyDeviceToken)) == 1 {
+			deviceID, ok = h.devices.SingleActiveDeviceID()
+		}
+		if !ok || deviceID == "" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"deviceId": deviceID})
 	case r.URL.Path == "/screenstream/device-ticket" && r.Method == http.MethodGet:
 		if h.devices == nil {
 			http.Error(w, "device authentication unavailable", http.StatusUnauthorized)
@@ -136,6 +155,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
+		h.signaling.CloseSession(id)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.Error(w, "not found", http.StatusNotFound)

@@ -16,5 +16,6 @@ describe("mobile navigation", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("link", { name: "الأجهزة" })).toBeTruthy();
     expect(within(dialog).getByRole("link", { name: "بيانات الهاتف" })).toHaveAttribute("href", "/phone-data");
+    expect(within(dialog).getByRole("link", { name: "عرض الشاشة" })).toHaveAttribute("href", "/screen-mirror");
   });
 });

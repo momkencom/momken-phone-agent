@@ -23,15 +23,15 @@ Android companion + remote MCP bridge. Native Kotlin/Compose, Android minSdk 26,
 - The main screen has one Start/Stop control and two persistent permission modes: `read_only` and `full_control`. Full control is the owner's standing consent for supported MCP operations; there are no per-command approval prompts. Read-only mode rejects mutations. Android system consent dialogs (MediaProjection, Accessibility, notification access, folder selection, package installer) remain mandatory.
 - Accessibility screen-tree inspection returns visible labels, resource IDs, bounds, clickable/editable/scrollable state. Semantic actions target elements by text, content description, or Android view ID instead of relying only on coordinates.
 - User-selected Storage Access Framework folder access for browsing and file operations. The Android folder picker can expose internal storage, SD cards, and USB volumes supported by the device.
-- Screen capture uses Android MediaProjection consent and a foreground capture service. The newest JPEG frame is buffered for MCP screenshot requests. Auto/HD/Smooth profiles bound the capture size and JPEG quality, with capture rate capped at 30 fps. WebRTC audio/video transport is not yet implemented.
+- Screen capture uses one Android MediaProjection grant in a foreground capture service. The same `ScreenCapturerAndroid` frames feed the WebRTC video track and a throttled JPEG buffer for MCP screenshot requests. Auto/HD/Smooth profiles bound the capture size and JPEG quality, with capture rate capped at 30 fps.
 - The device owner chooses the persistent control scope in the app; the backend and Android agent enforce that scope on every command.
 
 ## Build and test
 
 ```bash
-./gradlew :app:testDebugUnitTest
-./gradlew :app:assembleRelease
-cd server && go test ./...
+momken-build -- ./gradlew :app:testDebugUnitTest
+momken-build -- ./gradlew :app:assembleRelease
+cd server && momken-build -- go test ./...
 ```
 
 Release APK output: `app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk` (sign before distribution).
@@ -52,7 +52,7 @@ Configure `MOMKEN_DEVICE_TOKEN`, `MOMKEN_DEVICE_LINK_AUTH_EMAIL`, and `MOMKEN_DE
 - Accessibility permission is used to read visible screen elements and perform actions authorized by the selected device control mode.
 - Notification access is only used by the notification tool after the user enables it.
 - Files are limited to the folder the user explicitly selects through Android's document picker.
-- Screen capture requires Android's system consent flow and a visible foreground-service notification. Captures are not continuously uploaded; a screenshot is returned only when requested through the authenticated MCP tool.
+- Screen capture requires Android's system consent flow and a visible foreground-service notification. When the owner starts a screen-mirror session from the authenticated console, live video is streamed to that viewer; the MCP screenshot tool continues to return a JPEG only when requested.
 - Use only on devices you own or administer with informed consent.
 
 ## Web Console
@@ -86,21 +86,19 @@ or the repository. To rotate the console password, run `sudo htpasswd -B /etc/ng
 
 ```bash
 cd console
-npm test
-npm run lint
-npm run typecheck
-npm run build
+momken-build -- npm test
+momken-build -- npm run lint
+momken-build -- npm run typecheck
+momken-build -- npm run build
 npm audit
 ```
-
-No `momken-build` wrapper is used for this console.
 
 
 ## Android app management tools
 
 The MCP endpoint now exposes `list_apps`, `open_app`, `install_app`, and `uninstall_app`. App inventory requires `QUERY_ALL_PACKAGES` (this private sideloaded test build is not intended for Play Store distribution without a package-visibility policy review). APK installation is restricted to HTTPS files hosted under `https://dev.phone.momken.com/apks/`, downloaded with a 100 MB limit, then handed to Android Package Installer through a `FileProvider`. The owner must enable “Install unknown apps” for Momken Phone Agent and confirm the installation in Android. Uninstall is limited to non-system packages, cannot remove the Agent itself, and opens Android's system confirmation UI. A normal app cannot silently install or remove packages; silent package management requires a separately enrolled Device Owner / DPC deployment.
 
-Test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
+Previous test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
 
 After installing the update, allow notifications when Android asks. App installation/removal requests are surfaced as Momken notifications; tapping the notification opens Android's own confirmation UI. `install_app` accepts only APK URLs under `https://dev.phone.momken.com/apks/`. `uninstall_app` refuses the Agent itself and Android system packages.
 
@@ -125,7 +123,7 @@ The Android agent now restores its foreground polling service after `MY_PACKAGE_
 
 Semantic Accessibility tools match visible UI nodes by `text`, `description`, or `view_id`. Storage access is limited to the owner-selected SAF tree; SD/USB access depends on the Android picker and device. MCP file upload/download is currently capped at 640 KB per operation. Media tools use MediaStore; photos/videos and individual tracks currently open in installed Android apps rather than streaming inside the console, and playlist creation depends on the device's media provider and installed player. SMS, call history, contacts, and media reads require the corresponding Android permissions; Android may restrict SMS/call-log access depending on OS policy and default-handler status. `send_sms`, contact changes, and contact deletion open native Android UI; the owner must confirm. APK export writes base and split APKs into a ZIP in the selected folder (100 MB total cap). Notification mirroring uses the console long-poll loop (20-second waits) and the `wait_for_notification` tool; it is near-real-time polling, not a persistent push channel.
 
-Test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
+Previous test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
 
 
 ## Screen capture activation (v0.1.7)
@@ -140,7 +138,7 @@ Selecting Full control immediately launches Android's MediaProjection consent pr
 - Full-control selection launches the MediaProjection consent activity with explicit launch/result/error logging. The capture service logs startup failures and only publishes a screenshot session after the virtual display has been created successfully.
 - Permission center includes Android Accessibility, notification-listener access, runtime notification permission, MediaProjection, user-selected SAF folder access, legacy Device Administrator activation, app settings, and an optional battery-optimization exemption for reliable background operation. Every special permission is granted by the owner through Android's own UI.
 - Device Administrator requests only `force-lock`; it does not request wipe-data, password reset, or other destructive policies. This legacy Android feature is not equivalent to Device Owner / full MDM enrollment. Device Owner provisioning generally requires managed-device provisioning, commonly during initial setup/factory reset.
-- Test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
+- Previous test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
 
 
 ## OAuth 2.1 for AI agents (v0.2.0)
@@ -161,7 +159,7 @@ New testing tools:
 - `wait_for_element`: wait for a visible Accessibility element and return its text, ID, flags and bounds.
 - `wait_for_screen_change`: wait for a changed MediaProjection frame and return that JPEG image. Requires the device owner's Android screen-capture consent.
 
-Device policy remains authoritative: OAuth permission cannot bypass the phone's read-only/full-control mode, runtime permissions, Android Accessibility, MediaProjection consent, or Android's native confirmation UI. WebRTC transport, remote audio, in-browser video streaming, and live media playback remain unimplemented. The capture engine supports Auto/HD/Smooth size/quality profiles and a 30 fps ceiling, but currently exposes still frames only. APK installation remains restricted to the Momken test APK host and Android still asks the device owner to confirm installation.
+Device policy remains authoritative: OAuth permission cannot bypass the phone's read-only/full-control mode, runtime permissions, Android Accessibility, MediaProjection consent, or Android's native confirmation UI. Screen mirroring now streams video to the console using WebRTC; internal playback audio and TURN credentials remain outstanding. Media files still open in installed Android apps rather than streaming inside the console. The capture engine supports Auto/HD/Smooth size/quality profiles and a 30 fps ceiling. APK installation remains restricted to the Momken test APK host and Android still asks the device owner to confirm installation.
 
 
 ## Android testing-agent enhancements (v0.1.9)
@@ -170,10 +168,13 @@ Device policy remains authoritative: OAuth permission cannot bypass the phone's 
 - Added `wait_for_element` for bounded Accessibility element polling (up to 20 seconds), returning text, ID, flags and bounds.
 - Added `wait_for_screen_change` for bounded visual frame-change detection (up to 20 seconds), returning the changed JPEG frame.
 - The new read-only inspection commands remain available in read-only mode; visual screen-change waiting requires full control and an active MediaProjection session.
-- Test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
+- Previous test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
 
-## WebRTC screen-streaming signaling groundwork (2026-11-25)
+## WebRTC screen mirroring (2026-11-25)
 
-The Go backend now exposes owner-authorized short-lived screen-stream sessions (`POST /screenstream/sessions`, requiring `screen:capture`) and owner-bound revocation (`DELETE /screenstream/sessions/{id}`). Each session issues independent, single-use, role-bound device and viewer tickets with a two-minute expiry. `POST /screenstream/sessions` accepts an optional `device_id` and returns only the viewer ticket to the browser; the device ticket is withheld from the browser. A paired Android device fetches its pending ticket once from `GET /screenstream/device-ticket` using its paired device bearer token. The endpoint resolves the token to its registered device ID in PostgreSQL, so another device cannot retrieve the ticket. The WebSocket endpoint `/screenstream/signal` consumes those tickets and relays only SDP offer/answer and ICE-candidate messages between the two peers; same-origin checks and a 256 KiB message limit are enforced. Nginx proxies `/screenstream/` with WebSocket upgrades.
+The Go backend exposes owner-authorized short-lived screen-stream sessions (`POST /screenstream/sessions`, requiring `screen:capture`) and owner-bound revocation (`DELETE /screenstream/sessions/{id}`). Each session issues independent, single-use, role-bound device and viewer tickets with a two-minute expiry. The browser receives only the viewer ticket. The paired Android device polls `GET /screenstream/device-ticket` using its encrypted per-device credential. The console server resolves its legacy relay credential to the sole active paired device for the current single-device deployment; this lookup fails closed if multiple active devices exist. The device ticket remains unavailable to the browser. The WebSocket endpoint `/screenstream/signal` relays SDP and ICE only, validates same-origin requests, limits messages to 256 KiB, sends a peer-ready notification when both roles connect, and sends keepalive pings. Owner revocation closes both connected WebSocket peers immediately.
 
-This is signaling infrastructure, not a working screen-mirroring feature yet. The backend device-ticket handoff is implemented, but the Android agent does not yet poll for or consume it. Android WebRTC PeerConnection and MediaProjection video track, browser viewer, STUN/TURN, and internal playback audio capture/transport are still outstanding. Do not describe the current build as live WebRTC mirroring.
+The Android agent uses `io.github.webrtc-sdk:android:150.7871.08`, attaches a `ScreenCapturerAndroid` video source from the owner's existing MediaProjection grant, negotiates Unified Plan SDP/ICE, and retains throttled JPEG screenshots from the same I420 frames. The console route `/screen-mirror` creates and revokes sessions and renders the incoming WebRTC video. This is video-only: internal playback audio and TURN credentials are not yet configured. The public STUN server is a connectivity aid, not a substitute for TURN on restrictive NATs. No physical Android device was connected during this implementation, so live hardware capture/encoder/ICE behavior still needs validation on the paired phone.
+
+
+Latest test APK (arm64, version 0.2.2): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.2.apk

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Activity, Bot, Command, LayoutDashboard, Menu, Settings2, Smartphone, Wrench, ContactRound } from "lucide-react";
+import { Activity, Bot, Command, LayoutDashboard, Menu, Settings2, Smartphone, Wrench, ContactRound, MonitorPlay } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ConnectionPill } from "./connection-pill";
@@ -15,6 +15,7 @@ const navItems = [
   { href: "/devices", icon: Smartphone, ar: "الأجهزة", en: "Devices" },
   { href: "/tools", icon: Wrench, ar: "الأدوات", en: "Tools" },
   { href: "/phone-data", icon: ContactRound, ar: "بيانات الهاتف", en: "Phone data" },
+  { href: "/screen-mirror", icon: MonitorPlay, ar: "عرض الشاشة", en: "Screen mirroring" },
   { href: "/activity", icon: Activity, ar: "النشاط", en: "Activity" },
   { href: "/settings", icon: Settings2, ar: "الإعدادات", en: "Settings" },
 ];

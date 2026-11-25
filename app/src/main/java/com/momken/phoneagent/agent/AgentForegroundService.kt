@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.IBinder
 import com.momken.phoneagent.AgentEndpoint
 import com.momken.phoneagent.DeviceCredentialStore
+import com.momken.phoneagent.DeviceScreenStreamClient
 import com.momken.phoneagent.permissions.NotificationCaptureService
 import com.momken.phoneagent.permissions.PhoneAccessibilityService
 import androidx.documentfile.provider.DocumentFile
@@ -24,14 +25,21 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.Response
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import java.security.MessageDigest
 import android.util.Base64
 import android.util.Log
 
 class AgentForegroundService : Service() {
     @Volatile private var running = false
+    @Volatile private var screenStreamThread: Thread? = null
+    @Volatile private var screenSignalSocket: WebSocket? = null
+    private val screenStreamClient = DeviceScreenStreamClient()
     private val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
     override fun onCreate() {
         super.onCreate()
@@ -46,9 +54,78 @@ class AgentForegroundService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (!running) { running = true; Thread({ pollLoop() }, "momken-agent-poll").start() }
+        if (!running) {
+            running = true
+            Thread({ pollLoop() }, "momken-agent-poll").start()
+            screenStreamThread = Thread({ screenStreamLoop() }, "momken-screen-signal").also { it.start() }
+        }
         return START_STICKY
     }
+    /** Waits for an owner-approved MediaProjection session before consuming a device ticket. */
+    private fun screenStreamLoop() {
+        while (running) {
+            try {
+                val prefs = getSharedPreferences("agent", MODE_PRIVATE)
+                if (!prefs.getBoolean("enabled", false)) break
+                if (!ScreenCaptureService.hasSession()) {
+                    Thread.sleep(2000)
+                    continue
+                }
+                val base = prefs.getString("endpoint", "").orEmpty().trimEnd('/')
+                val token = DeviceCredentialStore.read(this).orEmpty()
+                if (!AgentEndpoint.isAllowed(base) || token.length < 32) {
+                    Thread.sleep(3000)
+                    continue
+                }
+                val ticket = screenStreamClient.fetchPendingTicket(base, token)
+                if (ticket == null) {
+                    Thread.sleep(2500)
+                    continue
+                }
+                prefs.edit().putString("screen_stream_state", "ticket_received").putString("screen_stream_error", "").apply()
+                val closed = CountDownLatch(1)
+                val socket = screenStreamClient.connect(base, ticket, object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        prefs.edit().putString("screen_stream_state", "signaling_connected").apply()
+                        ScreenCaptureService.attachSignaling(webSocket)
+                        Log.i(TAG, "Screen WebRTC signaling channel connected")
+                    }
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        val type = runCatching { JSONObject(text).optString("type") }.getOrDefault("")
+                        if (type == "offer" || type == "ice-candidate") ScreenCaptureService.handleSignal(text)
+                    }
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        webSocket.close(code, reason)
+                        closed.countDown()
+                    }
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        ScreenCaptureService.closePeer()
+                        prefs.edit().putString("screen_stream_state", "disconnected").apply()
+                        closed.countDown()
+                    }
+                    override fun onFailure(webSocket: WebSocket, error: Throwable, response: Response?) {
+                        ScreenCaptureService.closePeer()
+                        prefs.edit().putString("screen_stream_state", "error")
+                            .putString("screen_stream_error", (error.message ?: "signaling failed").take(160)).apply()
+                        Log.w(TAG, "Screen signaling connection failed", error)
+                        closed.countDown()
+                    }
+                })
+                screenSignalSocket = socket
+                while (running && ScreenCaptureService.hasSession() && !closed.await(1, TimeUnit.SECONDS)) { /* keep the signaling session alive */ }
+                socket.close(1000, if (running) "screen capture stopped" else "agent stopping")
+                screenSignalSocket = null
+                if (running) Thread.sleep(1500)
+            } catch (error: Exception) {
+                getSharedPreferences("agent", MODE_PRIVATE).edit()
+                    .putString("screen_stream_state", "error")
+                    .putString("screen_stream_error", (error.message ?: "screen signaling error").take(160)).apply()
+                Log.w(TAG, "Screen signaling poll failed", error)
+                try { Thread.sleep(3000) } catch (_: InterruptedException) { break }
+            }
+        }
+    }
+
     private fun pollLoop() {
         while (running) {
             try {
@@ -368,7 +445,13 @@ class AgentForegroundService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_warning).setContentIntent(pending).setAutoCancel(true).build())
     }
 
-    override fun onDestroy() { running = false; super.onDestroy() }
+    override fun onDestroy() {
+        running = false
+        screenSignalSocket?.close(1000, "agent stopped")
+        screenSignalSocket = null
+        screenStreamClient.close()
+        super.onDestroy()
+    }
     override fun onBind(intent: Intent?): IBinder? = null
     companion object { private const val TAG = "MomkenPhoneAgent"; private const val CHANNEL = "momken_phone_agent"; private const val APP_ACTION_CHANNEL = "momken_phone_agent_app_actions"; private val JSON = "application/json; charset=utf-8".toMediaType() }
 }

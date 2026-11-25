@@ -69,6 +69,11 @@ func TestWebSocketSignalingRelaysOnlyBetweenAuthorizedPeers(t *testing.T) {
 	defer device.Close()
 	viewer := connect(RoleViewer, session.ViewerTicket)
 	defer viewer.Close()
+	_ = viewer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var ready SignalMessage
+	if err := viewer.ReadJSON(&ready); err != nil || ready.Type != "peer-ready" {
+		t.Fatalf("expected peer-ready before relaying SDP, got %#v (%v)", ready, err)
+	}
 	message := SignalMessage{Type: "offer", Data: json.RawMessage(`{"sdp":"offer-sdp"}`)}
 	if err := device.WriteJSON(message); err != nil {
 		t.Fatal(err)
@@ -88,6 +93,72 @@ func TestWebSocketSignalingRelaysOnlyBetweenAuthorizedPeers(t *testing.T) {
 	}
 	if response == nil || response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected replay to return 401, got response=%v err=%v", response, err)
+	}
+}
+
+func TestViewerReceivesPeerReadyOnlyAfterDeviceConnects(t *testing.T) {
+	registry := NewRegistry()
+	session, err := registry.Create("owner-1", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(NewSignalingHandler(registry, NewHub()))
+	defer server.Close()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/screenstream/signal"
+	connect := func(role Role, ticket string) *websocket.Conn {
+		conn, response, err := websocket.DefaultDialer.Dial(wsURL+"?session="+session.ID+"&role="+string(role)+"&ticket="+ticket, http.Header{"Origin": []string{server.URL}})
+		if err != nil {
+			t.Fatalf("connect %s failed: %v (%v)", role, err, response)
+		}
+		return conn
+	}
+	device := connect(RoleDevice, session.DeviceTicket)
+	defer device.Close()
+	viewer := connect(RoleViewer, session.ViewerTicket)
+	defer viewer.Close()
+	_ = viewer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var ready SignalMessage
+	if err := viewer.ReadJSON(&ready); err != nil {
+		t.Fatalf("viewer should be notified when device connects: %v", err)
+	}
+	if ready.Type != "peer-ready" {
+		t.Fatalf("expected peer-ready, got %q", ready.Type)
+	}
+}
+
+func TestCloseSessionTerminatesBothConnectedPeers(t *testing.T) {
+	registry := NewRegistry()
+	session, err := registry.Create("owner-1", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewHub()
+	handler := NewSignalingHandler(registry, hub)
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/screenstream/signal"
+	connect := func(role Role, ticket string) *websocket.Conn {
+		conn, response, err := websocket.DefaultDialer.Dial(wsURL+"?session="+session.ID+"&role="+string(role)+"&ticket="+ticket, http.Header{"Origin": []string{server.URL}})
+		if err != nil {
+			t.Fatalf("connect %s failed: %v (%v)", role, err, response)
+		}
+		return conn
+	}
+	device := connect(RoleDevice, session.DeviceTicket)
+	defer device.Close()
+	viewer := connect(RoleViewer, session.ViewerTicket)
+	defer viewer.Close()
+	hub.closeSession(session.ID)
+	for name, conn := range map[string]*websocket.Conn{"device": device, "viewer": viewer} {
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				break
+			}
+		}
+		if err := conn.Close(); err != nil {
+			t.Errorf("close %s: %v", name, err)
+		}
 	}
 }
 

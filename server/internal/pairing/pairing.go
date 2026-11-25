@@ -487,6 +487,18 @@ func (s *Service) DeviceIDForToken(token string) (string, bool) {
 	return deviceID, err == nil && deviceID != ""
 }
 
+// SingleActiveDeviceID resolves the only active paired device for legacy single-device deployments.
+// It deliberately fails closed when more than one device is paired.
+func (s *Service) SingleActiveDeviceID() (string, bool) {
+	if s.db == nil {
+		return "", false
+	}
+	var deviceID string
+	var count int
+	err := s.db.QueryRow(`SELECT COALESCE(MIN(device_id), ''), COUNT(*) FROM phone_device_credentials WHERE revoked_at IS NULL`).Scan(&deviceID, &count)
+	return deviceID, err == nil && count == 1 && deviceID != ""
+}
+
 func (s *Service) LoadActiveTokens() error {
 	rows, err := s.db.Query(`SELECT token_hash FROM phone_device_credentials WHERE revoked_at IS NULL`)
 	if err != nil {

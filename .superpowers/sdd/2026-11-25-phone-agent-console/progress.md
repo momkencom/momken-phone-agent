@@ -223,3 +223,27 @@ Final: minor (deferred): Authenticated end-to-end MCP tool execution from the li
 - Repaired the `momken-build` lock path after confirming no process held the old lock file. Recreated the lock file with mode 0666; `momken-build -- true` now acquires it successfully.
 - A full Go suite initially showed one intermittent WebSocket relay timeout; the isolated relay test passed, and subsequent full suite plus race tests passed.
 - Android ticket polling and actual WebRTC peer connections are not yet implemented. No APK was rebuilt in this tranche.
+
+
+## 2026-11-25 — Android WebRTC capture and signaling client
+
+- Added `io.github.webrtc-sdk:android:150.7871.08` and an Android-side screen-stream client. The agent polls `GET /screenstream/device-ticket` with its encrypted paired-device bearer token only while an owner-approved screen-capture session is active.
+- Added strict ticket/session token shape validation and secure `wss` URL construction, plus a same-origin `Origin` header. The OkHttp WebSocket sends 25-second pings to keep the backend's 90-second read deadline alive.
+- Replaced the previous standalone ImageReader projection capture with `ScreenCapturerAndroid` so the single MediaProjection grant supplies the WebRTC VideoSource. The same frames are converted to throttled JPEG screenshots, preserving MCP screenshot behavior without creating a second MediaProjection.
+- Added a native PeerConnection with a video track, SDP offer/answer handling, ICE candidate relay, and a queue for remote ICE candidates arriving before the remote description is set. Uses a public STUN server for initial connectivity; TURN is not configured yet.
+- Added tests for secure WebSocket URL generation, loopback SSH-tunnel URL conversion, and malformed/short session ticket rejection. RED: new client/model references failed compilation before implementation; GREEN: focused tests passed.
+- Full Android unit suite passed via `momken-build -- ./gradlew :app:testDebugUnitTest`. `lintDebug` ran but remains red due to 55 existing project lint errors (first reported issue is MissingTranslation for `app_name`); no lint findings were attributed to the new WebRTC files.
+- No physical Android device was connected for MediaProjection, hardware encoder, ICE, or live-stream validation. Browser viewer and session-creation UI remain the next required phase; therefore no new APK has been published.
+
+
+## 2026-11-25 — Browser viewer and device-scoped session creation
+
+- Added `GET /screenstream/device` to resolve the active paired device ID from its per-device credential. For the current single-device dev deployment, the legacy relay credential may resolve the only active paired device; lookup fails closed unless exactly one active paired device exists. This avoids hardcoding or exposing the device ID to the browser.
+- Added a viewer-ready handshake: the server notifies the viewer only after both device and viewer WebSockets are registered, preventing the browser's SDP offer from being dropped when the Android poll arrives later. Added server-side WebSocket ping keepalives so browser viewer sockets do not expire after the 90-second read deadline. Owner revocation now closes both active WebSocket peers immediately rather than only deleting the registry entry.
+- Added `/api/console/screenstream` server routes. The server resolves the paired device using protected environment credentials, creates the owner-authorized session, returns only the viewer ticket, and supports owner-bound session revocation. No backend credentials are exposed to client JavaScript.
+- Added the bilingual `/screen-mirror` console page and navigation entry. It opens the viewer WebSocket, waits for `peer-ready`, creates a receive-only Unified Plan PeerConnection, handles SDP answer and ICE, renders the remote video, and revokes the session on stop/unmount.
+- Fixed Android WebRTC socket attachment ordering so the signaling socket remains available when the PeerConnection sends SDP answers and ICE candidates.
+- Tests: Go full suite passed; `go test -race` passed for screenstream and pairing; tests cover peer-ready ordering, active-peer closure on revoke, role-bound tickets, malformed requests, and fail-closed legacy device resolution. Console 30 tests passed; TypeScript and ESLint passed; Next.js production build passed. Backend deployed and active; `/healthz` returned `ok`; legacy relay credential resolved the active device with HTTP 200.
+- Android `:app:testDebugUnitTest` and `:app:assembleRelease` passed for version 0.2.2 (27 unit tests, zero failures). The arm64-only APK was signed with the same debug certificate as v0.2.1, published at `https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.2.apk`, and the public download SHA-256 matched the published artifact (`3e9305a8f9ed8d30261f0da84097319dada63bc73e7ae681ac05e14b56c15652`). APK metadata confirms versionCode 12/versionName 0.2.2 and only `arm64-v8a` native libraries.
+- Console production build passed and `momken-phone-console.service` restarted. Local `/screen-mirror` returned HTTP 200; the console API created a session (HTTP 201), returned a viewer ticket without exposing the device ticket, and revoked the session (HTTP 204). Backend health and legacy single-device resolver smoke tests passed.
+- No physical phone was connected, so actual MediaProjection, hardware encoder, browser video and ICE connectivity are not yet proven. Audio and TURN remain outstanding.
