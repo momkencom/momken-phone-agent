@@ -37,6 +37,18 @@ class ControlModePolicyTest {
         assertFalse(ControlModePolicy.requiresScreenCaptureConsent(ControlModePolicy.OFF))
     }
 
+    @Test fun failedScreenCaptureStartupNeverLeavesDeviceInFullControl() {
+        assertTrue(ControlModePolicy.modeAfterScreenCaptureStart(ControlModePolicy.FULL_CONTROL, false) == ControlModePolicy.READ_ONLY)
+    }
+
+    @Test fun successfulScreenCaptureStartupEnablesRequestedFullControl() {
+        assertTrue(ControlModePolicy.modeAfterScreenCaptureStart(ControlModePolicy.FULL_CONTROL, true) == ControlModePolicy.FULL_CONTROL)
+    }
+
+    @Test fun manualScreenCaptureDoesNotChangeReadOnlyMode() {
+        assertTrue(ControlModePolicy.modeAfterScreenCaptureStart(ControlModePolicy.READ_ONLY, true) == ControlModePolicy.READ_ONLY)
+    }
+
     @Test fun fullControlConsentIsRequiredEvenWhenAgentIsAlreadyRunning() {
         assertTrue(ControlModePolicy.requiresScreenCaptureConsent(ControlModePolicy.FULL_CONTROL))
     }

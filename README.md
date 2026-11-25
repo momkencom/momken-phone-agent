@@ -177,4 +177,11 @@ The Go backend exposes owner-authorized short-lived screen-stream sessions (`POS
 The Android agent uses `io.github.webrtc-sdk:android:150.7871.08`, attaches a `ScreenCapturerAndroid` video source from the owner's existing MediaProjection grant, negotiates Unified Plan SDP/ICE, and retains throttled JPEG screenshots from the same I420 frames. The console route `/screen-mirror` creates and revokes sessions and renders the incoming WebRTC video. This is video-only: internal playback audio and TURN credentials are not yet configured. The public STUN server is a connectivity aid, not a substitute for TURN on restrictive NATs. No physical Android device was connected during this implementation, so live hardware capture/encoder/ICE behavior still needs validation on the paired phone.
 
 
-Latest test APK (arm64, version 0.2.2): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.2.apk
+Latest test APK (arm64, version 0.2.3): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.3.apk
+
+
+## Screen capture startup reliability (2026-11-25)
+
+The Android app now keeps Full Control disabled until the foreground screen-capture service confirms that MediaProjection and WebRTC capture initialized successfully. Service startup errors are logged and returned to the app instead of silently leaving Full Control enabled. The service publishes its foreground notification before initializing projection/WebRTC, and the app reverts to Read Only if capture startup fails or Android stops the projection.
+
+Latest test APK (arm64, version 0.2.3): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.3.apk

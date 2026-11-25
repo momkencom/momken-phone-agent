@@ -20,6 +20,10 @@ object ControlModePolicy {
     )
 
     fun requiresScreenCaptureConsent(mode: String): Boolean = mode == FULL_CONTROL
+
+    /** Full control must never be persisted until Android screen capture actually starts. */
+    fun modeAfterScreenCaptureStart(requestedMode: String, captureStarted: Boolean): String =
+        if (requestedMode == FULL_CONTROL && !captureStarted) READ_ONLY else requestedMode
     fun isAllowed(mode: String, command: String): Boolean = when (mode) {
         READ_ONLY -> command in readOnlyTools
         FULL_CONTROL -> command in supportedTools

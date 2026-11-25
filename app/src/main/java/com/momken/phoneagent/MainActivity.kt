@@ -2,6 +2,8 @@ package com.momken.phoneagent
 
 import android.Manifest
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Context
 import android.content.ComponentName
 import android.app.admin.DevicePolicyManager
@@ -16,6 +18,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import androidx.activity.ComponentActivity
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
@@ -56,11 +59,7 @@ class MainActivity : ComponentActivity() {
                     .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                     .putExtra(ScreenCaptureService.EXTRA_DATA, result.data)
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
-                if (pendingFullControlConsent) {
-                    getSharedPreferences("agent", MODE_PRIVATE).edit().putString("control_mode", ControlModePolicy.FULL_CONTROL).apply()
-                    mode.value = ControlModePolicy.FULL_CONTROL
-                    message.value = getString(R.string.full_control_screen_ready)
-                } else message.value = getString(R.string.screen_share_enabled)
+                message.value = "تم منح الإذن؛ جارٍ تشغيل خدمة مشاركة الشاشة..."
             } catch (error: Exception) {
                 Log.e("MomkenScreen", "Unable to start MediaProjection service", error)
                 if (pendingFullControlConsent) {
@@ -77,7 +76,34 @@ class MainActivity : ComponentActivity() {
                 message.value = getString(R.string.full_control_needs_screen_permission)
             } else message.value = getString(R.string.screen_share_denied)
         }
-        pendingFullControlConsent = false
+        if (result.resultCode != RESULT_OK || result.data == null) pendingFullControlConsent = false
+    }
+    private val screenCaptureStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val started = intent.getBooleanExtra(ScreenCaptureService.EXTRA_STARTED, false)
+            val prefs = getSharedPreferences("agent", MODE_PRIVATE)
+            if (started) {
+                val nextMode = ControlModePolicy.modeAfterScreenCaptureStart(
+                    if (pendingFullControlConsent) ControlModePolicy.FULL_CONTROL else mode.value, true
+                )
+                if (pendingFullControlConsent) {
+                    prefs.edit().putString("control_mode", nextMode).apply()
+                    mode.value = nextMode
+                    message.value = getString(R.string.full_control_screen_ready)
+                } else {
+                    message.value = getString(R.string.screen_share_enabled)
+                }
+            } else {
+                val detail = intent.getStringExtra(ScreenCaptureService.EXTRA_ERROR).orEmpty()
+                if (pendingFullControlConsent || mode.value == ControlModePolicy.FULL_CONTROL) {
+                    val safeMode = ControlModePolicy.modeAfterScreenCaptureStart(ControlModePolicy.FULL_CONTROL, false)
+                    prefs.edit().putString("control_mode", safeMode).apply()
+                    mode.value = safeMode
+                }
+                message.value = if (detail.isBlank()) getString(R.string.screen_share_start_failed, "unknown") else detail
+            }
+            pendingFullControlConsent = false
+        }
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         message.value = getString(if (granted) R.string.notifications_granted else R.string.notifications_denied)
@@ -109,10 +135,22 @@ class MainActivity : ComponentActivity() {
         mode.value = prefs.getString("control_mode", ControlModePolicy.READ_ONLY) ?: ControlModePolicy.READ_ONLY
         screenQuality.value = prefs.getString("screen_quality_mode", "auto") ?: "auto"
         if (ScreenCaptureService.hasSession()) message.value = getString(R.string.screen_share_enabled)
+        else if (mode.value == ControlModePolicy.FULL_CONTROL) {
+            mode.value = ControlModePolicy.READ_ONLY
+            prefs.edit().putString("control_mode", ControlModePolicy.READ_ONLY).apply()
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(screenCaptureStatusReceiver) }
+        super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val statusFilter = IntentFilter(ScreenCaptureService.ACTION_STATUS)
+        if (Build.VERSION.SDK_INT >= 33) ContextCompat.registerReceiver(this, screenCaptureStatusReceiver, statusFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(screenCaptureStatusReceiver, statusFilter)
         clearLegacyCredential()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
