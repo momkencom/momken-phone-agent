@@ -269,3 +269,13 @@ Final: minor (deferred): Authenticated end-to-end MCP tool execution from the li
 - Backend and console services restarted successfully. Backend session smoke test returned signed TURN credentials and kept the device ticket private; revoke returned 204. Console session API returned the same shape with three TURN URLs and no device ticket; revoke returned 204. coturn DNS, TLS certificate, and listener checks passed.
 - Built Android ARM64 release APK v0.2.4 / versionCode 14, signed with the same certificate as v0.2.3, published at `https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.4.apk`, HTTP 200, SHA-256 `d9cad002c1c7ed7228c29c463c6c45c53c19f5c9e5252db2697b9549a8582636`.
 - Internal playback audio is still outstanding. Android playback capture needs a carefully managed MediaProjection/AudioRecord architecture and runtime RECORD_AUDIO consent; it was not approximated with microphone capture. Real-device TURN/ICE behavior also remains unverified until the phone connects.
+
+
+## 2026-11-25 — Persistent crash diagnostics after user reports issue persists
+
+- User confirmed the app still exits after granting screen-capture permission in v0.2.4. Do not claim the underlying crash is fixed.
+- Inspected the Activity Result, Full Control gating, foreground service, MediaProjection and WebRTC startup paths. The VPS has no connected Android device and therefore no device-side logcat/tombstone; root cause cannot yet be isolated from the server.
+- Added `PhoneAgentApplication` with a default uncaught-exception handler that writes the thread and full stack trace to private app storage. Added persistent screen-capture lifecycle/event logging, including consent result, service start, service startup exception, activity resume/destroy and service stop.
+- Added a visible “نسخ سجل التشخيص” action in the app to copy the last crash report and recent lifecycle events. No logs are uploaded automatically.
+- Built ARM64 APK v0.2.5 / versionCode 15, verified signature, published at `https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.5.apk`, HTTP 200, SHA-256 `72a58174cdbe5ab5c7e87ed2570f379a01dedbb70ebe632f7564f40fc1c2b66a`.
+- Android unit tests passed after adding diagnostics (see `testDebugUnitTest`). This is a diagnostic build, not a claimed fix for the user's exit issue. Next step: user installs 0.2.5, reproduces once, reopens app, taps “نسخ سجل التشخيص”, and sends the copied report so the exact exception/native exit can be fixed.

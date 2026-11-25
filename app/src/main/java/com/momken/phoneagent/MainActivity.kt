@@ -2,6 +2,8 @@ package com.momken.phoneagent
 
 import android.Manifest
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.content.Context
@@ -49,19 +51,23 @@ class MainActivity : ComponentActivity() {
     private val screenQuality = mutableStateOf("auto")
     private val busy = mutableStateOf(false)
     private val message = mutableStateOf("")
+    private val lastCrashReport = mutableStateOf<String?>(null)
     private val showPermissionsDialog = mutableStateOf(false)
     private var pendingFullControlConsent = false
     private val screenCapture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         Log.i("MomkenScreen", "MediaProjection result=${result.resultCode}, data=${result.data != null}, pendingFullControl=$pendingFullControlConsent")
+        CrashDiagnostics.record(this, "Projection consent result=${result.resultCode}, data=${result.data != null}, pendingFullControl=$pendingFullControlConsent")
         if (result.resultCode == RESULT_OK && result.data != null) {
             try {
                 val service = Intent(this, ScreenCaptureService::class.java)
                     .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                     .putExtra(ScreenCaptureService.EXTRA_DATA, result.data)
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
+                CrashDiagnostics.record(this, "Requested ScreenCaptureService start after user consent")
                 message.value = "تم منح الإذن؛ جارٍ تشغيل خدمة مشاركة الشاشة..."
             } catch (error: Exception) {
                 Log.e("MomkenScreen", "Unable to start MediaProjection service", error)
+                CrashDiagnostics.record(this, "Activity failed to start capture service: ${error.stackTraceToString()}")
                 if (pendingFullControlConsent) {
                     getSharedPreferences("agent", MODE_PRIVATE).edit().putString("control_mode", ControlModePolicy.READ_ONLY).apply()
                     mode.value = ControlModePolicy.READ_ONLY
@@ -100,6 +106,7 @@ class MainActivity : ComponentActivity() {
                     prefs.edit().putString("control_mode", safeMode).apply()
                     mode.value = safeMode
                 }
+                CrashDiagnostics.record(context, "Capture service reported failure: $detail")
                 message.value = if (detail.isBlank()) getString(R.string.screen_share_start_failed, "unknown") else detail
             }
             pendingFullControlConsent = false
@@ -129,6 +136,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        CrashDiagnostics.record(this, "MainActivity onResume; captureSession=${ScreenCaptureService.hasSession()}")
         paired.value = DeviceCredentialStore.hasCredential(this)
         val prefs = getSharedPreferences("agent", MODE_PRIVATE)
         enabled.value = prefs.getBoolean("enabled", false) && paired.value
@@ -143,11 +151,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenCaptureStatusReceiver) }
+        CrashDiagnostics.record(this, "MainActivity onDestroy")
         super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lastCrashReport.value = CrashDiagnostics.readLastCrash(this)
         val statusFilter = IntentFilter(ScreenCaptureService.ACTION_STATUS)
         if (Build.VERSION.SDK_INT >= 33) ContextCompat.registerReceiver(this, screenCaptureStatusReceiver, statusFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(screenCaptureStatusReceiver, statusFilter)
@@ -264,6 +274,15 @@ class MainActivity : ComponentActivity() {
                             Spacer(Modifier.height(12.dp))
                             Text(message.value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                         }
+                        if (lastCrashReport.value != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text("تم رصد إغلاق غير متوقع في تشغيل سابق. أرسل تقرير الخطأ للمطور.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                        }
+                        TextButton(onClick = {
+                            val report = "${lastCrashReport.value.orEmpty()}\n\n--- Screen capture events ---\n${CrashDiagnostics.readEvents(this@MainActivity)}"
+                            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Momken diagnostics", report))
+                            message.value = "تم نسخ سجل التشخيص؛ أرسله هنا"
+                        }) { Text("نسخ سجل التشخيص") }
                         Spacer(Modifier.height(16.dp))
                         if (paired.value) {
                             TextButton(onClick = { showPermissionsDialog.value = true }) { Text(stringResource(R.string.permissions)) }

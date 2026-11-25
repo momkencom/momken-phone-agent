@@ -177,14 +177,14 @@ The Go backend exposes owner-authorized short-lived screen-stream sessions (`POS
 The Android agent uses `io.github.webrtc-sdk:android:150.7871.08`, attaches a `ScreenCapturerAndroid` video source from the owner's existing MediaProjection grant, negotiates Unified Plan SDP/ICE, and retains throttled JPEG screenshots from the same I420 frames. The console route `/screen-mirror` creates and revokes sessions and renders the incoming WebRTC video. This is video-only: internal playback audio and TURN credentials are not yet configured. The public STUN server is a connectivity aid, not a substitute for TURN on restrictive NATs. No physical Android device was connected during this implementation, so live hardware capture/encoder/ICE behavior still needs validation on the paired phone.
 
 
-Latest test APK (arm64, version 0.2.4): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.4.apk
+Latest test APK (arm64, version 0.2.5): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.5.apk
 
 
 ## Screen capture startup reliability (2026-11-25)
 
 The Android app now keeps Full Control disabled until the foreground screen-capture service confirms that MediaProjection and WebRTC capture initialized successfully. Service startup errors are logged and returned to the app instead of silently leaving Full Control enabled. The service publishes its foreground notification before initializing projection/WebRTC, and the app reverts to Read Only if capture startup fails or Android stops the projection.
 
-Latest test APK (arm64, version 0.2.4): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.4.apk
+Latest test APK (arm64, version 0.2.5): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.5.apk
 
 
 ## TURN relay for WebRTC (2026-11-25)
@@ -193,4 +193,11 @@ The screen-stream backend now issues short-lived coturn REST credentials (one-ho
 
 The coturn service is active at `turn.momken.com`; the VPS certificate is valid through 2027-02-17 and its relay range is configured as UDP 49160–49200. TURN credential generation and browser session API smoke tests passed. Device-side ICE negotiation over TURN still requires a physical phone/network test. Internal playback audio is not implemented yet.
 
-Latest test APK (arm64, version 0.2.4): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.4.apk
+Latest test APK (arm64, version 0.2.5): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.5.apk
+
+
+## Persistent Android crash diagnostics (2026-11-25)
+
+Version 0.2.5 installs a process-level uncaught-exception handler and persists screen-capture lifecycle events in the app's private files directory. On the next launch, the app surfaces a previous crash and offers a one-tap copy of the crash stack trace plus recent screen-capture events. This is intended to capture the actual device-side failure if MediaProjection consent still causes the app to exit; no logs or personal content are uploaded automatically.
+
+Latest diagnostic APK (arm64, version 0.2.5): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.5.apk

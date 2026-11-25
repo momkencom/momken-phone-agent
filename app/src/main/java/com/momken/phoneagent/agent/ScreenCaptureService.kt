@@ -2,6 +2,7 @@ package com.momken.phoneagent.agent
 
 import android.app.Notification
 import com.momken.phoneagent.ScreenIceServer
+import com.momken.phoneagent.CrashDiagnostics
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -16,6 +17,7 @@ class ScreenCaptureService : Service() {
     @Volatile private var engine: WebRtcScreenEngine? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        CrashDiagnostics.record(this, "ScreenCaptureService onStartCommand; intent=${intent != null}; engineActive=${engine != null}")
         if (engine != null) {
             publishStatus(true, null)
             return START_STICKY
@@ -54,8 +56,10 @@ class ScreenCaptureService : Service() {
             activeEngine = capture
             publishStatus(true, null)
             android.util.Log.i("MomkenScreen", "Screen capture service started successfully")
+            CrashDiagnostics.record(this, "Screen capture engine initialized successfully")
         } catch (error: Throwable) {
             android.util.Log.e("MomkenScreen", "MediaProjection/WebRTC startup failed", error)
+            CrashDiagnostics.record(this, "MediaProjection/WebRTC startup failed: ${error.stackTraceToString()}")
             frameBuffer = null
             activeEngine = null
             engine?.let { runCatching { it.stop() } }
@@ -74,6 +78,7 @@ class ScreenCaptureService : Service() {
 
     override fun onDestroy() {
         android.util.Log.i("MomkenScreen", "MediaProjection screen session stopped")
+        CrashDiagnostics.record(this, "ScreenCaptureService onDestroy")
         engine?.stop()
         engine = null
         activeEngine = null
