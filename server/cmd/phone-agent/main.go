@@ -83,6 +83,7 @@ func main() {
 	streamRegistry := screenstream.NewRegistry()
 	streamHandler := screenstream.NewHTTPHandler(streamRegistry, screenstream.NewHub(), oauthService, resource, mcpToken)
 	streamHandler.SetDeviceAuthenticator(pairingService)
+	streamHandler.SetTURNSecret(os.Getenv("MOMKEN_TURN_SHARED_SECRET"))
 	streamHandler.SetLegacyDeviceToken(deviceToken)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpServer.Handler())

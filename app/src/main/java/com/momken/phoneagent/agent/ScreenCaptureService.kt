@@ -1,6 +1,7 @@
 package com.momken.phoneagent.agent
 
 import android.app.Notification
+import com.momken.phoneagent.ScreenIceServer
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -94,7 +95,7 @@ class ScreenCaptureService : Service() {
 
         fun hasSession(): Boolean = frameBuffer != null
         fun latestScreenshot(): ByteArray? = frameBuffer?.await()
-        fun attachSignaling(socket: okhttp3.WebSocket) { activeEngine?.attachSignaling(socket) }
+        fun attachSignaling(socket: okhttp3.WebSocket, turnServers: List<ScreenIceServer>) { activeEngine?.attachSignaling(socket, turnServers) }
         fun handleSignal(message: String) { activeEngine?.handleSignal(message) }
         fun closePeer() { activeEngine?.closePeer() }
     }

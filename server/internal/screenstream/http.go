@@ -27,6 +27,7 @@ type HTTPHandler struct {
 	audience          string
 	legacyToken       string
 	legacyDeviceToken string
+	turnSecret        string
 	devices           DeviceAuthenticator
 }
 
@@ -35,6 +36,7 @@ func NewHTTPHandler(registry *Registry, hub *Hub, validator TokenValidator, audi
 }
 
 func (h *HTTPHandler) SetDeviceAuthenticator(auth DeviceAuthenticator) { h.devices = auth }
+func (h *HTTPHandler) SetTURNSecret(secret string)                     { h.turnSecret = secret }
 func (h *HTTPHandler) SetLegacyDeviceToken(token string)               { h.legacyDeviceToken = token }
 
 func bearerToken(r *http.Request) string {
@@ -111,7 +113,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"sessionId": id, "deviceTicket": ticket})
+		_ = json.NewEncoder(w).Encode(map[string]any{"sessionId": id, "deviceTicket": ticket, "iceServers": makeTURNCredentials(h.turnSecret, id, time.Now().UTC())})
 	case r.URL.Path == "/screenstream/sessions" && r.Method == http.MethodPost:
 		owner, ok := h.owner(r)
 		if !ok {
@@ -139,7 +141,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"sessionId": session.ID, "viewerTicket": session.ViewerTicket, "expiresAt": session.ExpiresAt})
+		_ = json.NewEncoder(w).Encode(map[string]any{"sessionId": session.ID, "viewerTicket": session.ViewerTicket, "expiresAt": session.ExpiresAt, "iceServers": makeTURNCredentials(h.turnSecret, session.ID, time.Now().UTC())})
 	case strings.HasPrefix(r.URL.Path, "/screenstream/sessions/") && r.Method == http.MethodDelete:
 		owner, ok := h.owner(r)
 		if !ok {

@@ -257,3 +257,15 @@ Final: minor (deferred): Authenticated end-to-end MCP tool execution from the li
 - Android unit tests passed (`:app:testDebugUnitTest`). Release ARM64 build completed for version 0.2.3 / versionCode 13. APK signed with the same Android debug keystore used by the prior test APKs; signature verified. Published at `https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.3.apk`, HTTP 200, SHA-256 `e4decee34eaaf3d6639c3123e26a1c88216bd58961d54b4eb39cea5260e9eba5`.
 - coturn is already installed and active on the VPS, listening on UDP/TCP 3478 and TCP/TLS 5349 at `turn.momken.com`; relay range is configured as UDP ports 49160–49200. Dynamic TURN credentials and app/browser ICE integration are still to be completed.
 - No physical Android device was available for validating that the app remains open after tapping Allow; the new APK must be exercised on the paired phone and its in-app startup error/log feedback captured if it still exits.
+
+
+## 2026-11-25 — TURN relay credentials and ICE integration
+
+- Confirmed coturn was already installed and active on this VPS at `turn.momken.com`, with UDP/TCP 3478, TLS/TCP 5349, relay ports 49160–49200, and a valid TLS certificate through 2027-02-17.
+- Synchronized the existing coturn `static-auth-secret` into `/etc/momken-phone-agent.env` as `MOMKEN_TURN_SHARED_SECRET` without printing or exposing the secret; env file mode is 0600.
+- Added coturn REST credential generation using HMAC-SHA1, an expiry timestamp one hour ahead, and session-scoped usernames. The shared secret stays server-side. Owner-authorized browser session creation and authenticated paired-device ticket delivery each receive independent short-lived ICE credentials and TURN URLs (UDP/TCP 3478, TLS/TCP 5349).
+- Updated Android WebRTC PeerConnection construction and console RTCPeerConnection construction to consume server-issued ICE servers, retaining public STUN as fallback.
+- Added Go tests for coturn-compatible HMAC credentials, expiry, missing-secret behavior, browser response, and paired-device response. Go full suite passed. Android unit suite passed (32 tests); TypeScript, ESLint, console 30 tests, and Next.js production build passed.
+- Backend and console services restarted successfully. Backend session smoke test returned signed TURN credentials and kept the device ticket private; revoke returned 204. Console session API returned the same shape with three TURN URLs and no device ticket; revoke returned 204. coturn DNS, TLS certificate, and listener checks passed.
+- Built Android ARM64 release APK v0.2.4 / versionCode 14, signed with the same certificate as v0.2.3, published at `https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.4.apk`, HTTP 200, SHA-256 `d9cad002c1c7ed7228c29c463c6c45c53c19f5c9e5252db2697b9549a8582636`.
+- Internal playback audio is still outstanding. Android playback capture needs a carefully managed MediaProjection/AudioRecord architecture and runtime RECORD_AUDIO consent; it was not approximated with microphone capture. Real-device TURN/ICE behavior also remains unverified until the phone connects.

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type ambiguousDeviceAuthenticator struct{}
@@ -44,6 +45,7 @@ func TestCreateScreenSessionRequiresCaptureScope(t *testing.T) {
 func TestCreateScreenSessionReturnsDistinctShortLivedTickets(t *testing.T) {
 	registry := NewRegistry()
 	handler := NewHTTPHandler(registry, NewHub(), fakeValidator{scopes: []string{"screen:capture"}, valid: true}, "https://example.test/mcp", "legacy")
+	handler.SetTURNSecret("turn-test-shared-secret")
 	req := httptest.NewRequest(http.MethodPost, "/screenstream/sessions", nil)
 	req.Header.Set("Authorization", "Bearer valid-oauth")
 	res := httptest.NewRecorder()
@@ -52,15 +54,19 @@ func TestCreateScreenSessionReturnsDistinctShortLivedTickets(t *testing.T) {
 		t.Fatalf("expected 201, got %d: %s", res.Code, res.Body.String())
 	}
 	var session struct {
-		ID           string `json:"sessionId"`
-		ViewerTicket string `json:"viewerTicket"`
-		DeviceTicket string `json:"deviceTicket"`
+		ID           string      `json:"sessionId"`
+		ViewerTicket string      `json:"viewerTicket"`
+		DeviceTicket string      `json:"deviceTicket"`
+		ICEServers   []ICEServer `json:"iceServers"`
 	}
 	if err := json.Unmarshal(res.Body.Bytes(), &session); err != nil {
 		t.Fatal(err)
 	}
 	if session.ID == "" || session.ViewerTicket == "" || session.DeviceTicket != "" {
 		t.Fatal("browser response must contain only the viewer ticket, never the device ticket")
+	}
+	if len(session.ICEServers) != 1 || session.ICEServers[0].Username == "" || session.ICEServers[0].Credential == "" {
+		t.Fatal("browser response must include signed short-lived TURN credentials")
 	}
 }
 
@@ -211,5 +217,34 @@ func TestLegacyTokenCanCreateAndRevokeOnlyItsOwnSession(t *testing.T) {
 	handler.ServeHTTP(removed, remove)
 	if removed.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d: %s", removed.Code, strings.TrimSpace(removed.Body.String()))
+	}
+}
+
+func TestDeviceTicketIncludesSignedTURNCredentials(t *testing.T) {
+	registry := NewRegistry()
+	session, err := registry.CreateForDevice("owner", "device-1", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHTTPHandler(registry, NewHub(), nil, "", "")
+	handler.SetDeviceAuthenticator(fakeDeviceAuthenticator{})
+	handler.SetTURNSecret("turn-test-shared-secret")
+	request := httptest.NewRequest(http.MethodGet, "/screenstream/device-ticket", nil)
+	request.Header.Set("Authorization", "Bearer device-token")
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, request)
+	if result.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", result.Code, result.Body.String())
+	}
+	var payload struct {
+		SessionID    string      `json:"sessionId"`
+		DeviceTicket string      `json:"deviceTicket"`
+		ICEServers   []ICEServer `json:"iceServers"`
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.SessionID != session.ID || payload.DeviceTicket != session.DeviceTicket || len(payload.ICEServers) != 1 || payload.ICEServers[0].Credential == "" {
+		t.Fatal("device ticket response must include its own signed TURN credentials")
 	}
 }

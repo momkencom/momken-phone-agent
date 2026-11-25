@@ -22,6 +22,22 @@ class DeviceScreenStreamClientTest {
         )
     }
 
+    @Test fun parsesSessionTicketAndShortLivedTurnCredentials() {
+        val ticket = DeviceScreenStreamClient.parseTicketPayload(
+            """{"sessionId":"session_123456789012345678901234","deviceTicket":"ticket_12345678901234567890123456789012","iceServers":[{"urls":["turn:turn.momken.com:3478?transport=udp","turns:turn.momken.com:5349?transport=tcp"],"username":"1800003600:session","credential":"signed-value"}]}"""
+        )
+        assertEquals(2, ticket.iceServers.single().urls.size)
+        assertEquals("1800003600:session", ticket.iceServers.single().username)
+        assertEquals("signed-value", ticket.iceServers.single().credential)
+    }
+
+    @Test fun acceptsOlderSessionTicketWithoutTurnServers() {
+        val ticket = DeviceScreenStreamClient.parseTicketPayload(
+            """{"sessionId":"session_123456789012345678901234","deviceTicket":"ticket_12345678901234567890123456789012"}"""
+        )
+        assertEquals(emptyList<ScreenIceServer>(), ticket.iceServers)
+    }
+
     @Test fun rejectsInvalidSessionCredentials() {
         assertThrows(IllegalArgumentException::class.java) {
             ScreenSessionTicket("", "device_ticket_value_12345678901234567890")

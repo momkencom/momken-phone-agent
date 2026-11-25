@@ -2,6 +2,7 @@ package com.momken.phoneagent.agent
 
 import android.content.Context
 import android.content.Intent
+import com.momken.phoneagent.ScreenIceServer
 import android.graphics.Rect
 import android.graphics.ImageFormat
 import android.media.projection.MediaProjection
@@ -66,13 +67,21 @@ internal class WebRtcScreenEngine(
         Log.i(TAG, "WebRTC screen capturer started ${width}x${height} at ${profile.maxFps}fps")
     }
 
-    fun attachSignaling(webSocket: WebSocket) {
+    fun attachSignaling(webSocket: WebSocket, turnServers: List<ScreenIceServer>) {
         if (stopped.get()) return
         closePeer()
         socket = webSocket
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
-        )
+        val iceServers = buildList {
+            add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
+            turnServers.forEach { server ->
+                server.urls.forEach { url ->
+                    add(PeerConnection.IceServer.builder(url)
+                        .setUsername(server.username)
+                        .setPassword(server.credential)
+                        .createIceServer())
+                }
+            }
+        }
         val configuration = PeerConnection.RTCConfiguration(iceServers).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN }
         val observer = object : PeerConnection.Observer {
             override fun onSignalingChange(state: PeerConnection.SignalingState) { Log.d(TAG, "Signaling: $state") }

@@ -87,7 +87,7 @@ class AgentForegroundService : Service() {
                 val socket = screenStreamClient.connect(base, ticket, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         prefs.edit().putString("screen_stream_state", "signaling_connected").apply()
-                        ScreenCaptureService.attachSignaling(webSocket)
+                        ScreenCaptureService.attachSignaling(webSocket, ticket.iceServers)
                         Log.i(TAG, "Screen WebRTC signaling channel connected")
                     }
                     override fun onMessage(webSocket: WebSocket, text: String) {

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConsole } from "@/components/console/locale-provider";
 
-type SessionPayload = { sessionId: string; viewerTicket: string; expiresAt: string };
+type SessionPayload = { sessionId: string; viewerTicket: string; expiresAt: string; iceServers?: RTCIceServer[] };
 type Signal = { type: string; data?: Record<string, unknown> };
 type StreamState = "idle" | "creating" | "waiting" | "connecting" | "live" | "error";
 
@@ -50,7 +50,7 @@ export function ScreenMirrorPanel() {
       sessionRef.current = payload.sessionId;
 
       const peer = new RTCPeerConnection({
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }, ...(payload.iceServers ?? [])],
       });
       peerRef.current = peer;
       peer.addTransceiver("video", { direction: "recvonly" });
@@ -183,7 +183,7 @@ export function ScreenMirrorPanel() {
           <Button onClick={() => void start()} disabled={busy}><Play className="me-2 size-4" />{ar ? "بدء المشاهدة" : "Start viewing"}</Button>
           <Button variant="outline" onClick={() => void stop()} disabled={!busy && state !== "error"}><Square className="me-2 size-4" />{ar ? "إيقاف" : "Stop"}</Button>
         </div>
-        <p className="text-xs leading-5 text-muted-foreground">{ar ? "ملاحظة: البث الحالي فيديو فقط. صوت تشغيل الهاتف وTURN غير مفعّلين بعد. قد يتعذر الاتصال عبر شبكات NAT الصارمة دون TURN." : "Note: this phase streams video only. Device playback audio and TURN are not enabled yet. Strict NAT networks may require TURN."}</p>
+        <p className="text-xs leading-5 text-muted-foreground">{ar ? "ملاحظة: البث الحالي فيديو فقط. صوت تشغيل الهاتف لم يُفعّل بعد. تم إعداد TURN للشبكات التي تمنع الاتصال المباشر." : "Note: this phase streams video only. Device playback audio is not enabled yet. TURN relay is configured for restrictive NAT networks."}</p>
       </CardContent>
     </Card>
   </div>;

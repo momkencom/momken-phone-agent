@@ -10,7 +10,13 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /** A short-lived, device-bound screen session delivered by the paired-device API. */
-data class ScreenSessionTicket(val sessionId: String, val deviceTicket: String) {
+data class ScreenIceServer(val urls: List<String>, val username: String, val credential: String)
+
+data class ScreenSessionTicket(
+    val sessionId: String,
+    val deviceTicket: String,
+    val iceServers: List<ScreenIceServer> = emptyList()
+) {
     init {
         require(sessionId.matches(Regex("[A-Za-z0-9_-]{24,128}"))) { "Invalid screen session ID" }
         require(deviceTicket.matches(Regex("[A-Za-z0-9_-]{32,128}"))) { "Invalid screen session ticket" }
@@ -33,8 +39,7 @@ class DeviceScreenStreamClient {
         client.newCall(request).execute().use { response ->
             if (response.code == 204) return null
             if (!response.isSuccessful) throw IllegalStateException("Screen ticket request rejected (HTTP ${response.code})")
-            val payload = JSONObject(response.body?.string().orEmpty())
-            return ScreenSessionTicket(payload.optString("sessionId"), payload.optString("deviceTicket"))
+            return parseTicketPayload(response.body?.string().orEmpty())
         }
     }
 
@@ -55,6 +60,26 @@ class DeviceScreenStreamClient {
     }
 
     companion object {
+        internal fun parseTicketPayload(raw: String): ScreenSessionTicket {
+            val payload = JSONObject(raw)
+            val iceServers = buildList {
+                val array = payload.optJSONArray("iceServers") ?: return@buildList
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val urlsValue = item.opt("urls")
+                    val urls = when (urlsValue) {
+                        is String -> listOf(urlsValue)
+                        is org.json.JSONArray -> buildList { for (urlIndex in 0 until urlsValue.length()) urlsValue.optString(urlIndex).takeIf(String::isNotBlank)?.let(::add) }
+                        else -> emptyList()
+                    }
+                    val username = item.optString("username")
+                    val credential = item.optString("credential")
+                    if (urls.isNotEmpty() && username.isNotBlank() && credential.isNotBlank()) add(ScreenIceServer(urls, username, credential))
+                }
+            }
+            return ScreenSessionTicket(payload.optString("sessionId"), payload.optString("deviceTicket"), iceServers)
+        }
+
         fun signalingUrl(baseUrl: String, sessionId: String, ticket: String): String {
             require(AgentEndpoint.isAllowed(baseUrl)) { "Screen stream endpoint is not allowed" }
             val base = baseUrl.toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid screen stream endpoint")
