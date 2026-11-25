@@ -1,0 +1,25 @@
+package com.momken.phoneagent.agent
+
+object ControlModePolicy {
+    const val OFF = "off"
+    const val READ_ONLY = "read_only"
+    const val FULL_CONTROL = "full_control"
+
+    private val readOnlyTools = setOf(
+        "get_device_info", "get_app_info", "list_apps", "read_page", "get_screen_state",
+        "wait_for_element", "take_screenshot", "get_notifications", "list_files", "read_file"
+    )
+    private val supportedTools = readOnlyTools + setOf(
+        "open_url", "swipe", "long_press", "press_back", "press_home", "tap", "type_text",
+        "click_element", "focus_element", "set_element_text", "scroll", "wait_for_screen_change",
+        "open_app", "install_app", "uninstall_app", "create_file", "write_file", "delete_file",
+        "rename_file", "create_directory"
+    )
+
+    fun requiresScreenCaptureConsent(mode: String): Boolean = mode == FULL_CONTROL
+    fun isAllowed(mode: String, command: String): Boolean = when (mode) {
+        READ_ONLY -> command in readOnlyTools
+        FULL_CONTROL -> command in supportedTools
+        else -> false
+    }
+}

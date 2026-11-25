@@ -1,0 +1,12 @@
+"use client";
+
+import { Activity, CheckCircle2, Clock3, XCircle } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { useConsole } from "@/components/console/locale-provider";
+
+export default function ActivityPage() {
+  const { locale, activity } = useConsole();
+  const ar = locale === "ar";
+  return <div className="space-y-6"><div><h1 className="text-2xl font-bold tracking-tight">{ar ? "نشاط الجلسة" : "Session activity"}</h1><p className="mt-2 text-sm text-muted-foreground">{ar ? "نتائج الأوامر التي نفذتها خلال جلسة لوحة التحكم الحالية." : "Tool runs performed during the current console session."}</p></div><Card className="border-border/80 shadow-sm"><CardHeader><div className="flex items-center justify-between gap-3"><div><CardTitle>{ar ? "سجل التنفيذ" : "Execution log"}</CardTitle><CardDescription className="mt-1">{ar ? "السجل مؤقت ويُمسح عند إغلاق الجلسة أو تحديث الصفحة." : "This log is temporary and clears when the session ends or the page reloads."}</CardDescription></div><Badge variant="secondary">{activity.length}</Badge></div></CardHeader><CardContent>{activity.length === 0 ? <div className="rounded-xl border border-dashed p-10 text-center"><Activity className="mx-auto mb-3 size-6 text-muted-foreground" /><p className="text-sm font-semibold">{ar ? "لا توجد عمليات مسجلة" : "No recorded operations"}</p><p className="mt-1 text-xs text-muted-foreground">{ar ? "عند تشغيل إحدى أدوات الهاتف ستظهر تفاصيلها هنا." : "When you run a phone tool, its status will appear here."}</p></div> : <div className="divide-y divide-border">{activity.map((item) => <div key={item.id} className="flex items-center gap-3 py-4"><span className={`flex size-9 items-center justify-center rounded-xl ${item.state === "success" ? "bg-emerald-500/10 text-emerald-600" : "bg-destructive/10 text-destructive"}`}>{item.state === "success" ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.tool}</p><p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground"><Clock3 className="size-3" />{new Date(item.createdAt).toLocaleString(ar ? "ar-YE" : "en-US", { dateStyle: "medium", timeStyle: "short" })}</p></div><Badge variant="outline">{item.state === "success" ? (ar ? "نجاح" : "Success") : (ar ? "فشل" : "Failed")}</Badge></div>)}</div>}</CardContent></Card></div>;
+}

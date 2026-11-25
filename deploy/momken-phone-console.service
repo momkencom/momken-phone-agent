@@ -1,0 +1,26 @@
+[Unit]
+Description=Momken Phone Agent Web Console
+After=network-online.target momken-phone-agent.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=barakanid
+Group=barakanid
+WorkingDirectory=/home/barakanid/momken_android_apps/momken-phone-agent/console
+EnvironmentFile=/etc/momken-phone-agent.env
+Environment=NODE_ENV=production
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3000
+Environment=MOMKEN_BACKEND_URL=http://127.0.0.1:8765
+ExecStart=/usr/local/bin/node /home/barakanid/momken_android_apps/momken-phone-agent/console/node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/barakanid/momken_android_apps/momken-phone-agent/console/.next/cache
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,40 @@
+# Local secrets and environment
+.env
+.env.*
+**/.env
+**/.env.*
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+local.properties
+
+# Build outputs and caches
+.gradle/
+.kotlin/
+**/build/
+**/.next/
+**/node_modules/
+**/coverage/
+**/.turbo/
+*.tsbuildinfo
+
+# Generated binaries / release artifacts
+*.apk
+*.aab
+*.class
+*.jar
+*.so
+*.dex
+server/momken-phone-agent*
+
+# Local editor / OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.log
+
+# Timestamped local rollback snapshots
+server.pre-*/

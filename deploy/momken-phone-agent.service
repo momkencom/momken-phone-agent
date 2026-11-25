@@ -1,0 +1,22 @@
+[Unit]
+Description=Momken Phone Agent MCP bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=barakanid
+Group=barakanid
+WorkingDirectory=/home/barakanid/momken_android_apps/momken-phone-agent/server
+EnvironmentFile=/etc/momken-phone-agent.env
+ExecStart=/home/barakanid/momken_android_apps/momken-phone-agent/server/momken-phone-agent
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/home/barakanid/momken_android_apps/momken-phone-agent
+
+[Install]
+WantedBy=multi-user.target
