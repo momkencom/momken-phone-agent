@@ -3,6 +3,7 @@ package com.momken.phoneagent.agent
 import android.content.Context
 import android.content.Intent
 import com.momken.phoneagent.ScreenIceServer
+import com.momken.phoneagent.CrashDiagnostics
 import android.graphics.Rect
 import android.graphics.ImageFormat
 import android.media.projection.MediaProjection
@@ -26,8 +27,9 @@ internal class WebRtcScreenEngine(
     private val onProjectionStopped: () -> Unit
 ) {
     private val appContext = context.applicationContext
-    private val egl = EglBase.create()
-    private val textureHelper = SurfaceTextureHelper.create("MomkenScreenCapture", egl.eglBaseContext)
+    // WebRTC native code must be initialized before creating EGL or texture resources.
+    private val egl: EglBase
+    private val textureHelper: SurfaceTextureHelper
     private val factory: PeerConnectionFactory
     private val source: VideoSource
     private val track: VideoTrack
@@ -39,6 +41,7 @@ internal class WebRtcScreenEngine(
     @Volatile private var lastJpegAt = 0L
 
     init {
+        CrashDiagnostics.record(appContext, "WebRTC init: native factory initialization begin")
         synchronized(INIT_LOCK) {
             if (!initialized) {
                 PeerConnectionFactory.initialize(
@@ -47,23 +50,44 @@ internal class WebRtcScreenEngine(
                 initialized = true
             }
         }
+        CrashDiagnostics.record(appContext, "WebRTC init: native factory initialization complete")
+
+        CrashDiagnostics.record(appContext, "WebRTC init: EGL creation begin")
+        egl = EglBase.create()
+        CrashDiagnostics.record(appContext, "WebRTC init: EGL creation complete")
+
+        CrashDiagnostics.record(appContext, "WebRTC init: texture helper creation begin")
+        textureHelper = SurfaceTextureHelper.create("MomkenScreenCapture", egl.eglBaseContext)
+            ?: throw IllegalStateException("Could not create WebRTC SurfaceTextureHelper")
+        CrashDiagnostics.record(appContext, "WebRTC init: texture helper creation complete")
+
+        CrashDiagnostics.record(appContext, "WebRTC init: PeerConnectionFactory creation begin")
         factory = PeerConnectionFactory.builder()
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
             .createPeerConnectionFactory()
+        CrashDiagnostics.record(appContext, "WebRTC init: PeerConnectionFactory creation complete")
+
+        CrashDiagnostics.record(appContext, "WebRTC init: video source creation begin")
         source = factory.createVideoSource(true)
+        CrashDiagnostics.record(appContext, "WebRTC init: video source creation complete")
         track = factory.createVideoTrack("momken-screen-track", source).apply { setEnabled(true) }
+        CrashDiagnostics.record(appContext, "WebRTC init: ScreenCapturerAndroid creation begin")
         capturer = ScreenCapturerAndroid(projectionGrant, object : MediaProjection.Callback() {
             override fun onStop() {
                 Log.i(TAG, "Android MediaProjection stopped")
                 onProjectionStopped()
             }
         })
+        CrashDiagnostics.record(appContext, "WebRTC init: ScreenCapturerAndroid initialize begin")
         capturer.initialize(textureHelper, appContext, source.capturerObserver)
+        CrashDiagnostics.record(appContext, "WebRTC init: ScreenCapturerAndroid initialize complete")
         track.addSink { frame -> captureJpeg(frame) }
         val metrics = appContext.resources.displayMetrics
         val (width, height) = profile.dimensions(metrics.widthPixels, metrics.heightPixels)
+        CrashDiagnostics.record(appContext, "WebRTC init: startCapture begin ${width}x${height}@${profile.maxFps}")
         capturer.startCapture(width, height, profile.maxFps)
+        CrashDiagnostics.record(appContext, "WebRTC init: startCapture complete")
         Log.i(TAG, "WebRTC screen capturer started ${width}x${height} at ${profile.maxFps}fps")
     }
 

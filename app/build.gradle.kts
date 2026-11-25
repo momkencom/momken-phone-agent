@@ -6,8 +6,8 @@ plugins {
 android {
     namespace = "com.momken.phoneagent"
     compileSdk = 36
-    defaultConfig { applicationId = "com.momken.phoneagent"; minSdk = 26; targetSdk = 35; versionCode = 16; versionName = "0.2.6"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
-    buildTypes { release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
+    defaultConfig { applicationId = "com.momken.phoneagent"; minSdk = 26; targetSdk = 35; versionCode = 17; versionName = "0.2.7"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    buildTypes { release { signingConfig = signingConfigs.getByName("debug"); isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
     splits { abi { isEnable = true; reset(); include("arm64-v8a"); isUniversalApk = false } }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

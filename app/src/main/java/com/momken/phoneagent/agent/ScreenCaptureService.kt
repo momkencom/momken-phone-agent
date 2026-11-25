@@ -17,7 +17,7 @@ class ScreenCaptureService : Service() {
     @Volatile private var engine: WebRtcScreenEngine? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        CrashDiagnostics.record(this, "ScreenCaptureService onStartCommand; intent=${intent != null}; engineActive=${engine != null}")
+        CrashDiagnostics.record(this, "ScreenCaptureService onStartCommand; intent=${intent != null}; engineActive=${engine != null}; sdk=${Build.VERSION.SDK_INT}; release=${Build.VERSION.RELEASE}; manufacturer=${Build.MANUFACTURER}; model=${Build.MODEL}; abi=${Build.SUPPORTED_ABIS.firstOrNull()}")
         if (engine != null) {
             publishStatus(true, null)
             return START_STICKY
@@ -47,10 +47,12 @@ class ScreenCaptureService : Service() {
 
             val profile = ScreenCaptureProfile.from(getSharedPreferences("agent", MODE_PRIVATE).getString("screen_quality_mode", "auto"))
             val buffer = ScreenshotFrameBuffer(3_000)
+            CrashDiagnostics.record(this, "ScreenCaptureService: constructing WebRtcScreenEngine")
             val capture = WebRtcScreenEngine(this, data, profile, buffer::publish) {
                 publishStatus(false, "تم إيقاف مشاركة الشاشة من النظام")
                 stopSelf()
             }
+            CrashDiagnostics.record(this, "ScreenCaptureService: WebRtcScreenEngine constructor returned")
             frameBuffer = buffer
             engine = capture
             activeEngine = capture
