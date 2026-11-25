@@ -87,24 +87,23 @@ class AgentForegroundService : Service() {
                 val socket = screenStreamClient.connect(base, ticket, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         prefs.edit().putString("screen_stream_state", "signaling_connected").apply()
-                        ScreenCaptureService.attachSignaling(webSocket, ticket.iceServers)
-                        Log.i(TAG, "Screen WebRTC signaling channel connected")
+                        ScreenCaptureService.attachStream(webSocket)
+                        Log.i(TAG, "Native screen frame channel connected")
                     }
                     override fun onMessage(webSocket: WebSocket, text: String) {
-                        val type = runCatching { JSONObject(text).optString("type") }.getOrDefault("")
-                        if (type == "offer" || type == "ice-candidate") ScreenCaptureService.handleSignal(text)
+                        // Text messages are session notifications; JPEG frames arrive as binary messages.
                     }
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                         webSocket.close(code, reason)
                         closed.countDown()
                     }
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                        ScreenCaptureService.closePeer()
+                        ScreenCaptureService.detachStream(webSocket)
                         prefs.edit().putString("screen_stream_state", "disconnected").apply()
                         closed.countDown()
                     }
                     override fun onFailure(webSocket: WebSocket, error: Throwable, response: Response?) {
-                        ScreenCaptureService.closePeer()
+                        ScreenCaptureService.detachStream(webSocket)
                         prefs.edit().putString("screen_stream_state", "error")
                             .putString("screen_stream_error", (error.message ?: "signaling failed").take(160)).apply()
                         Log.w(TAG, "Screen signaling connection failed", error)

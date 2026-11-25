@@ -13,6 +13,7 @@ import (
 )
 
 const maxSignalMessage = 256 << 10
+const maxFrameMessage = 2 << 20
 
 var ErrInvalidSignal = errors.New("unsupported or invalid signaling message")
 
@@ -46,6 +47,12 @@ func (p *peer) write(message SignalMessage) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.conn.WriteJSON(message)
+}
+
+func (p *peer) writeFrame(frame []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.conn.WriteMessage(websocket.BinaryMessage, frame)
 }
 
 type Hub struct {
@@ -105,6 +112,23 @@ func (h *Hub) unregister(sessionID string, role Role, current *peer) {
 	if len(room) == 0 {
 		delete(h.peers, sessionID)
 	}
+}
+
+func (h *Hub) forwardFrame(sessionID string, sender Role, frame []byte) error {
+	if sender != RoleDevice || len(frame) == 0 || len(frame) > maxFrameMessage {
+		return ErrInvalidSignal
+	}
+	h.mu.RLock()
+	room := h.peers[sessionID]
+	var recipient *peer
+	if room != nil {
+		recipient = room[RoleViewer]
+	}
+	h.mu.RUnlock()
+	if recipient == nil {
+		return nil
+	}
+	return recipient.writeFrame(frame)
 }
 
 func (h *Hub) forward(sessionID string, sender Role, message SignalMessage) error {
@@ -191,7 +215,7 @@ func (s *SignalingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	defer func() { close(pingDone); s.hub.unregister(sessionID, role, current); _ = conn.Close() }()
-	conn.SetReadLimit(maxSignalMessage)
+	conn.SetReadLimit(maxFrameMessage)
 	_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(90 * time.Second)) })
 	conn.SetPingHandler(func(data string) error {
@@ -199,15 +223,26 @@ func (s *SignalingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return conn.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
 	})
 	for {
-		var message SignalMessage
-		if err := conn.ReadJSON(&message); err != nil {
+		messageType, payload, err := conn.ReadMessage()
+		if err != nil {
 			return
 		}
-		if err := ValidateSignalMessage(message); err != nil {
-			_ = conn.WriteJSON(map[string]string{"type": "error", "message": "invalid signaling message"})
-			continue
-		}
-		if err := s.hub.forward(sessionID, role, message); err != nil {
+		switch messageType {
+		case websocket.TextMessage:
+			var message SignalMessage
+			if err := json.Unmarshal(payload, &message); err != nil || ValidateSignalMessage(message) != nil {
+				_ = conn.WriteJSON(map[string]string{"type": "error", "message": "invalid signaling message"})
+				continue
+			}
+			if err := s.hub.forward(sessionID, role, message); err != nil {
+				return
+			}
+		case websocket.BinaryMessage:
+			if err := s.hub.forwardFrame(sessionID, role, payload); err != nil {
+				_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "invalid frame"), time.Now().Add(time.Second))
+				return
+			}
+		default:
 			return
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))

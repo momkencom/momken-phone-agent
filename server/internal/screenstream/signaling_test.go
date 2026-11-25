@@ -179,3 +179,55 @@ func TestWebSocketSignalingRejectsForeignOrigin(t *testing.T) {
 		t.Fatalf("expected 403, got response=%v err=%v", response, err)
 	}
 }
+
+func TestDeviceBinaryFrameIsRelayedToViewer(t *testing.T) {
+	registry := NewRegistry()
+	session, err := registry.Create("owner-frame", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(NewSignalingHandler(registry, NewHub()))
+	defer server.Close()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/screenstream/signal"
+	connect := func(role Role, ticket string) *websocket.Conn {
+		conn, response, err := websocket.DefaultDialer.Dial(wsURL+"?session="+session.ID+"&role="+string(role)+"&ticket="+ticket, http.Header{"Origin": []string{server.URL}})
+		if err != nil {
+			t.Fatalf("connect %s failed: %v (%v)", role, err, response)
+		}
+		return conn
+	}
+	device := connect(RoleDevice, session.DeviceTicket)
+	defer device.Close()
+	viewer := connect(RoleViewer, session.ViewerTicket)
+	defer viewer.Close()
+	_ = viewer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, _, err = viewer.ReadMessage() // peer-ready text notification
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := []byte{0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9}
+	if err := device.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		t.Fatal(err)
+	}
+	_ = viewer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	kind, received, err := viewer.ReadMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind != websocket.BinaryMessage || string(received) != string(frame) {
+		t.Fatalf("expected binary frame %v, got type=%d payload=%v", frame, kind, received)
+	}
+}
+
+func TestOnlyDeviceMaySendBoundedBinaryFrames(t *testing.T) {
+	hub := NewHub()
+	if err := hub.forwardFrame("session", RoleViewer, []byte{0xff, 0xd8}); err == nil {
+		t.Fatal("viewer must not be allowed to send screen frames")
+	}
+	if err := hub.forwardFrame("session", RoleDevice, nil); err == nil {
+		t.Fatal("empty frame must be rejected")
+	}
+	if err := hub.forwardFrame("session", RoleDevice, make([]byte, maxFrameMessage+1)); err == nil {
+		t.Fatal("oversized frame must be rejected")
+	}
+}

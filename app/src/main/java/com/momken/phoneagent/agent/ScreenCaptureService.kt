@@ -1,20 +1,18 @@
 package com.momken.phoneagent.agent
 
 import android.app.Notification
-import com.momken.phoneagent.ScreenIceServer
 import com.momken.phoneagent.CrashDiagnostics
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 
-/** Owns the single Android MediaProjection grant and exposes its WebRTC video track to a session. */
+/** Owns the Android MediaProjection grant and streams native JPEG frames to an authorized session. */
 class ScreenCaptureService : Service() {
-    @Volatile private var engine: WebRtcScreenEngine? = null
+    @Volatile private var engine: NativeScreenCaptureEngine? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         CrashDiagnostics.record(this, "ScreenCaptureService onStartCommand; intent=${intent != null}; engineActive=${engine != null}; sdk=${Build.VERSION.SDK_INT}; release=${Build.VERSION.RELEASE}; manufacturer=${Build.MANUFACTURER}; model=${Build.MODEL}; abi=${Build.SUPPORTED_ABIS.firstOrNull()}")
@@ -24,7 +22,7 @@ class ScreenCaptureService : Service() {
         }
         try {
             // Promote immediately: Android requires a foreground service to publish its
-            // notification before doing projection/WebRTC initialization work.
+            // notification before starting the native screen-capture pipeline.
             val manager = getSystemService(NotificationManager::class.java)
             if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Screen capture", NotificationManager.IMPORTANCE_LOW)
@@ -47,12 +45,12 @@ class ScreenCaptureService : Service() {
 
             val profile = ScreenCaptureProfile.from(getSharedPreferences("agent", MODE_PRIVATE).getString("screen_quality_mode", "auto"))
             val buffer = ScreenshotFrameBuffer(3_000)
-            CrashDiagnostics.record(this, "ScreenCaptureService: constructing WebRtcScreenEngine")
-            val capture = WebRtcScreenEngine(this, data, profile, buffer::publish) {
+            CrashDiagnostics.record(this, "ScreenCaptureService: constructing NativeScreenCaptureEngine")
+            val capture = NativeScreenCaptureEngine(this, code, data, profile, buffer::publish) {
                 publishStatus(false, "تم إيقاف مشاركة الشاشة من النظام")
                 stopSelf()
             }
-            CrashDiagnostics.record(this, "ScreenCaptureService: WebRtcScreenEngine constructor returned")
+            CrashDiagnostics.record(this, "ScreenCaptureService: NativeScreenCaptureEngine constructor returned")
             frameBuffer = buffer
             engine = capture
             activeEngine = capture
@@ -60,8 +58,8 @@ class ScreenCaptureService : Service() {
             android.util.Log.i("MomkenScreen", "Screen capture service started successfully")
             CrashDiagnostics.record(this, "Screen capture engine initialized successfully")
         } catch (error: Throwable) {
-            android.util.Log.e("MomkenScreen", "MediaProjection/WebRTC startup failed", error)
-            CrashDiagnostics.record(this, "MediaProjection/WebRTC startup failed: ${error.stackTraceToString()}")
+            android.util.Log.e("MomkenScreen", "Native MediaProjection startup failed", error)
+            CrashDiagnostics.record(this, "Native MediaProjection startup failed: ${error.stackTraceToString()}")
             frameBuffer = null
             activeEngine = null
             engine?.let { runCatching { it.stop() } }
@@ -98,12 +96,11 @@ class ScreenCaptureService : Service() {
         const val EXTRA_ERROR = "error"
         private const val CHANNEL = "momken_phone_screen"
         @Volatile private var frameBuffer: ScreenshotFrameBuffer? = null
-        @Volatile private var activeEngine: WebRtcScreenEngine? = null
+        @Volatile private var activeEngine: NativeScreenCaptureEngine? = null
 
         fun hasSession(): Boolean = frameBuffer != null
         fun latestScreenshot(): ByteArray? = frameBuffer?.await()
-        fun attachSignaling(socket: okhttp3.WebSocket, turnServers: List<ScreenIceServer>) { activeEngine?.attachSignaling(socket, turnServers) }
-        fun handleSignal(message: String) { activeEngine?.handleSignal(message) }
-        fun closePeer() { activeEngine?.closePeer() }
+        fun attachStream(socket: okhttp3.WebSocket) { activeEngine?.attachStream(socket) }
+        fun detachStream(socket: okhttp3.WebSocket? = null) { activeEngine?.detachStream(socket) }
     }
 }
