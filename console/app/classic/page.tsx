@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { LandingPage } from "@/components/marketing/landing-page";
 
+import { siteUrl } from "@/lib/site-config";
 export const metadata: Metadata = {
   title: "Momken Phone — Original landing page",
-  alternates: { canonical: "https://phone.momken.com/classic" },
+  alternates: { canonical: siteUrl("/") },
   robots: { index: false, follow: true },
 };
 

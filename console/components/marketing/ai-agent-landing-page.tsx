@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { mcpServerUrl } from "@/lib/site-config";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Bot, Bug, Check, ChevronDown, Code2, Download, Eye, LockKeyhole, Menu, MonitorSmartphone, Play, Rocket, ShieldCheck, Smartphone, Sparkles, Terminal, Workflow, X, Zap } from "lucide-react";
 
 type Locale = "ar" | "en";
@@ -98,7 +99,7 @@ export function AIAgentLandingPage({ initialLocale }: { initialLocale: Locale })
   }, []);
   const t = copy[locale];
   const ar = locale === "ar";
-  const githubRepoUrl = "https://github.com/alradiex25/momken-mcp-device-control";
+  const githubRepoUrl = process.env.NEXT_PUBLIC_GITHUB_REPO_URL ?? "https://github.com/momkencom/momken-phone-agent";
   const configuredStoreUrl = process.env.NEXT_PUBLIC_GOOGLE_PLAY_URL;
   const googlePlayUrl = configuredStoreUrl?.startsWith("https://play.google.com/store/apps/details?id=") ? configuredStoreUrl : undefined;
   const ids = ["how-it-works", "capabilities", "security", "faq"];
@@ -134,7 +135,7 @@ export function AIAgentLandingPage({ initialLocale }: { initialLocale: Locale })
           <div className="mt-6 flex flex-wrap justify-center gap-3"><span className="rounded-xl border border-white/10 px-5 py-3 text-sm font-semibold">ChatGPT</span><span className="rounded-xl border border-white/10 px-5 py-3 text-sm font-semibold">{ar ? "وكلاء متوافقون آخرون" : "Other compatible agents"}</span></div>
           <div className="mt-8 rounded-2xl border border-emerald-300/20 bg-emerald-300/[0.06] p-5 text-center">
             <p className="text-xs text-emerald-200">{t.endpointLabel}</p>
-            <code className="mt-2 block break-all text-lg text-white">https://phone.momken.com/mcp</code>
+            <code className="mt-2 block break-all text-lg text-white">{mcpServerUrl}</code>
           </div>
           <div className="mt-6 grid gap-4 lg:grid-cols-3">
             {([[t.chatgpt,t.chatgptSteps],[t.claude,t.claudeSteps],[t.otherClients,t.otherSteps]] as const).map(([heading,steps]) => <article key={heading} className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">

@@ -46,3 +46,7 @@ console/.next-i18n/
 
 # Generated Next.js build directories (including named production/preview builds)
 **/.next*/
+
+# Installer-generated credentials and Android distribution artifacts
+.secrets/
+dist/

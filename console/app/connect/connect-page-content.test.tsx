@@ -25,6 +25,6 @@ describe("manual MCP connection guide", () => {
   it("links the private GitHub source repository", () => {
     render(<ConnectPageContent />);
     const repository = screen.getByRole("link", { name: /GitHub repository/i });
-    expect(repository.getAttribute("href")).toBe("https://github.com/alradiex25/momken-mcp-device-control");
+    expect(repository.getAttribute("href")).toBe("https://github.com/momkencom/momken-phone-agent");
   });
 });

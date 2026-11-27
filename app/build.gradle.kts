@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val configuredPhoneBaseUrl = System.getenv("MOMKEN_PHONE_BASE_URL")?.trim()?.trimEnd('/')?.takeIf { it.startsWith("https://") } ?: "https://phone.momken.com"
+
 android {
     namespace = "com.momken.phoneagent"
     compileSdk = 36
@@ -10,8 +12,8 @@ android {
     flavorDimensions += "environment"
     productFlavors {
         create("dev") { dimension = "environment"; buildConfigField("String", "DEFAULT_ENDPOINT", "\"https://dev.phone.momken.com\""); buildConfigField("Boolean", "PLAY_DISTRIBUTION", "false") }
-        create("prod") { dimension = "environment"; buildConfigField("String", "DEFAULT_ENDPOINT", "\"https://phone.momken.com\""); buildConfigField("Boolean", "PLAY_DISTRIBUTION", "false") }
-        create("play") { dimension = "environment"; buildConfigField("String", "DEFAULT_ENDPOINT", "\"https://phone.momken.com\""); buildConfigField("Boolean", "PLAY_DISTRIBUTION", "true") }
+        create("prod") { dimension = "environment"; buildConfigField("String", "DEFAULT_ENDPOINT", "\"$configuredPhoneBaseUrl\""); buildConfigField("Boolean", "PLAY_DISTRIBUTION", "false") }
+        create("play") { dimension = "environment"; buildConfigField("String", "DEFAULT_ENDPOINT", "\"$configuredPhoneBaseUrl\""); buildConfigField("Boolean", "PLAY_DISTRIBUTION", "true") }
     }
     signingConfigs {
         create("playUpload") {

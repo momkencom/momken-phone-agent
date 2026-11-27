@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
 
+import { siteUrl } from "@/lib/site-config";
 export const metadata: Metadata = {
   title: "Support",
   description: "Troubleshooting and help for Momken Phone Agent Android, device pairing, MCP connection, permissions and screen sharing.",
-  alternates: { canonical: "https://phone.momken.com/support" },
-  robots: { index: process.env.SITE_INDEXING_ENABLED === "true", follow: process.env.SITE_INDEXING_ENABLED === "true" },
+  alternates: { canonical: siteUrl("/support") },
+  robots: { index: process.env.SITE_INDEXING_ENABLED !== "false", follow: process.env.SITE_INDEXING_ENABLED !== "false" },
 };
 
 export default function SupportPage() {

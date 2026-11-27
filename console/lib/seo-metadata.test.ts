@@ -23,8 +23,8 @@ describe("Momken Phone SEO metadata", () => {
 
   it("uses a large social preview image for Open Graph and Twitter", () => {
     const metadata = buildSiteMetadata("en", true);
-    expect(metadata.openGraph?.images).toEqual(expect.arrayContaining([expect.objectContaining({ url: "/opengraph-image", width: 1200, height: 630 })]));
-    expect(metadata.twitter).toMatchObject({ card: "summary_large_image", images: [expect.objectContaining({ url: "/opengraph-image" })] });
+    expect(metadata.openGraph?.images).toEqual(expect.arrayContaining([expect.objectContaining({ url: "/brand/opengraph-1200x630.png", width: 1200, height: 630 })]));
+    expect(metadata.twitter).toMatchObject({ card: "summary_large_image", images: [expect.objectContaining({ url: "/brand/opengraph-1200x630.png" })] });
   });
 
   it("keeps the public description concise and exposes installable app icons", () => {

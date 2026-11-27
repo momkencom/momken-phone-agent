@@ -1,14 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { mcpServerUrl, siteBaseUrl } from "@/lib/site-config";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConsole } from "@/components/console/locale-provider";
 import { Check, Clipboard, ExternalLink, KeyRound, Link2, RefreshCw, ShieldCheck, Waypoints } from "lucide-react";
 
-const issuer = "https://dev.phone.momken.com";
-const endpoint = `${issuer}/mcp`;
+const issuer = siteBaseUrl;
+const endpoint = mcpServerUrl;
 const discovery = `${issuer}/.well-known/oauth-authorization-server`;
 
 function CopyButton({ value, label, copiedLabel }: { value: string; label: string; copiedLabel: string }) {
@@ -33,7 +34,7 @@ export function IntegrationCenter() {
     { icon: KeyRound, title: "OAuth 2.1 + PKCE", detail: ar ? "تدفق Authorization Code مع S256 والتحقق من redirect URI." : "Authorization Code flow with S256 and strict redirect URI validation." },
     { icon: Waypoints, title: "Dynamic Client Registration", detail: ar ? "تسجيل عميل MCP تلقائياً دون سر ثابت مضمن في ChatGPT." : "MCP clients register dynamically; no embedded static client secret." },
     { icon: RefreshCw, title: "Refresh token rotation", detail: ar ? "رموز وصول قصيرة العمر مع تدوير refresh token ودعم offline_access." : "Short-lived access tokens, rotating refresh tokens and offline_access." },
-    { icon: ShieldCheck, title: "Scoped permissions", detail: ar ? "صلاحيات منفصلة للقراءة والتحكم والملفات والشاشة والإشعارات." : "Separate scopes for read, control, files, screen and notifications." },
+    { icon: ShieldCheck, title: "Scoped permissions", detail: ar ? "صلاحيات منفصلة لقراءة الجهاز والتطبيقات والتحكم والتثبيت ومشاركة الشاشة وفحص الواجهة والمتصفح." : "Separate scopes for device/app read, app control/install, screen capture, UI inspection and browser control." },
   ];
   return (
     <div className="space-y-6">

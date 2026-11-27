@@ -34,3 +34,15 @@ gradle.properties
 AGENTS.md
 docs/
 deploy/
+
+# Server build outputs, rollback copies, and installer credentials
+server/momken-phone-agent*
+.secrets/
+dist/
+.env
+.env.*
+
+# Installer scripts are host-side only
+scripts/
+
+install.sh

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { configuredServiceHostname } from "@/lib/site-config";
 
 const emptyArgs = z.object({}).strict();
 const packageName = z.string().regex(/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/).max(255);
@@ -26,7 +27,7 @@ const schemas = {
   get_app_info: z.object({ packageName }).strict(),
   open_app: z.object({ packageName }).strict(),
   open_chrome: z.object({ url: z.string().url().refine((value) => new URL(value).protocol === "https:", "Only HTTPS URLs are allowed") }).strict(),
-  install_app: z.object({ apkUrl: z.string().url().refine((value) => { const url = new URL(value); return url.protocol === "https:" && url.hostname === "dev.phone.momken.com" && url.pathname.startsWith("/apks/") && !url.username && !url.password; }, "APK must be hosted on dev.phone.momken.com over HTTPS") }).strict(),
+  install_app: z.object({ apkUrl: z.string().url().refine((value) => { const url = new URL(value); return url.protocol === "https:" && url.hostname.toLowerCase() === configuredServiceHostname() && url.pathname.startsWith("/apks/") && !url.username && !url.password; }, "APK must be hosted on the configured Momken Phone HTTPS host") }).strict(),
   read_page: emptyArgs,
   get_screen_state: emptyArgs,
   wait_for_element: z.object({ selector, value: z.string().trim().min(1).max(300), timeoutMs: z.number().int().min(250).max(20000).optional() }).strict(),

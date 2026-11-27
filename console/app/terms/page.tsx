@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
 
+import { siteUrl } from "@/lib/site-config";
 export const metadata: Metadata = {
   title: "Terms of Service",
   description: "Terms for using Momken Phone Agent, its Android app, MCP service and device-control features.",
-  alternates: { canonical: "https://phone.momken.com/terms" },
-  robots: { index: process.env.SITE_INDEXING_ENABLED === "true", follow: process.env.SITE_INDEXING_ENABLED === "true" },
+  alternates: { canonical: siteUrl("/terms") },
+  robots: { index: process.env.SITE_INDEXING_ENABLED !== "false", follow: process.env.SITE_INDEXING_ENABLED !== "false" },
 };
 
 export default function TermsPage() {

@@ -60,7 +60,7 @@ describe("AI-connected Momken Phone landing page", () => {
     expect(screen.getByRole("heading", { name: /connect MCP manually/i })).toBeTruthy();
     expect(screen.getByText("https://phone.momken.com/mcp")).toBeTruthy();
     const repositoryLinks = screen.getAllByRole("link", { name: /github repository/i });
-    expect(repositoryLinks.some((link) => link.getAttribute("href") === "https://github.com/alradiex25/momken-mcp-device-control")).toBe(true);
+    expect(repositoryLinks.some((link) => link.getAttribute("href") === "https://github.com/momkencom/momken-phone-agent")).toBe(true);
     expect(screen.getByText(/On ChatGPT web, open Plugins/i)).toBeTruthy();
   });
 

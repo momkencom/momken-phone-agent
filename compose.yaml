@@ -7,13 +7,10 @@ services:
     image: momken-phone-agent:production
     network_mode: host
     env_file:
-      - /etc/momken-phone-agent-prod.env
+      - ./.env
     volumes:
-      - /var/run/postgresql:/var/run/postgresql:ro
-      - /etc/momken-phone-agent-identity/identity-client-secret:/etc/momken-phone-agent-identity/identity-client-secret:ro
-      - /home/barakanid/.config/momken-phone-agent-prod/device-link.htpasswd:/home/barakanid/.config/momken-phone-agent-prod/device-link.htpasswd:ro
+      - ./.secrets/identity-client-secret:/run/secrets/identity-client-secret:ro
     user: "5001:5001"
-    group_add: ["114"]
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
@@ -34,18 +31,25 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.console
+      args:
+        NEXT_PUBLIC_PHONE_BASE_URL: ${NEXT_PUBLIC_PHONE_BASE_URL:-https://phone.momken.com}
+        NEXT_PUBLIC_GITHUB_REPO_URL: ${NEXT_PUBLIC_GITHUB_REPO_URL:-https://github.com/momkencom/momken-phone-agent}
+        NEXT_PUBLIC_X_HANDLE: ${NEXT_PUBLIC_X_HANDLE:-}
+        SITE_INDEXING_ENABLED: ${SITE_INDEXING_ENABLED:-true}
     image: momken-phone-agent-console:production
     network_mode: host
     env_file:
-      - /etc/momken-phone-agent-prod.env
+      - ./.env
     environment:
       NODE_ENV: production
       HOSTNAME: 127.0.0.1
       PORT: "3015"
       NEXT_DIST_DIR: .next-prod
       MOMKEN_BACKEND_URL: http://127.0.0.1:8775
-      SITE_INDEXING_ENABLED: "false"
-      NEXT_PUBLIC_GITHUB_REPO_URL: https://github.com/dawoodalbarakani/momken-phone-agent
+      SITE_INDEXING_ENABLED: ${SITE_INDEXING_ENABLED:-true}
+      NEXT_PUBLIC_PHONE_BASE_URL: ${NEXT_PUBLIC_PHONE_BASE_URL:-https://phone.momken.com}
+      NEXT_PUBLIC_GITHUB_REPO_URL: ${NEXT_PUBLIC_GITHUB_REPO_URL:-https://github.com/momkencom/momken-phone-agent}
+      NEXT_PUBLIC_X_HANDLE: ${NEXT_PUBLIC_X_HANDLE:-}
     user: "5001:5001"
     read_only: true
     tmpfs:

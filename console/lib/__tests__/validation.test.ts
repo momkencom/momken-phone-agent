@@ -1,7 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { validateToolCall } from "../validation";
 
 describe("validateToolCall", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("allows APK downloads only from the configured public service host", () => {
+    vi.stubEnv("NEXT_PUBLIC_PHONE_BASE_URL", "https://phone.example.test");
+    expect(validateToolCall({ name: "install_app", arguments: { apkUrl: "https://phone.example.test/apks/sample.apk" } }).success).toBe(true);
+    expect(validateToolCall({ name: "install_app", arguments: { apkUrl: "https://dev.phone.momken.com/apks/sample.apk" } }).success).toBe(false);
+    expect(validateToolCall({ name: "install_app", arguments: { apkUrl: "https://phone.example.test.evil.test/apks/sample.apk" } }).success).toBe(false);
+  });
   it("rejects the redundant default-browser URL tool", () => {
     expect(validateToolCall({ name: "open_url", arguments: { url: "https://example.com" } }).success).toBe(false);
   });
@@ -26,8 +34,8 @@ describe("validateToolCall", () => {
     expect(validateToolCall({ name: "open_app", arguments: { packageName: "com.android.settings" } }).success).toBe(true);
   });
   it("validates APK installation and package removal arguments", () => {
-    expect(validateToolCall({ name: "install_app", arguments: { apkUrl: "https://dev.phone.momken.com/apks/sample.apk" } }).success).toBe(true);
-    expect(validateToolCall({ name: "install_app", arguments: { apkUrl: "https://phone.momken.com/apks/sample.apk" } }).success).toBe(false);
+    expect(validateToolCall({ name: "install_app", arguments: { apkUrl: "https://phone.momken.com/apks/sample.apk" } }).success).toBe(true);
+    expect(validateToolCall({ name: "install_app", arguments: { apkUrl: "https://dev.phone.momken.com/apks/sample.apk" } }).success).toBe(false);
     expect(validateToolCall({ name: "install_app", arguments: { apkUrl: "http://evil.example/app.apk" } }).success).toBe(false);
     expect(validateToolCall({ name: "uninstall_app", arguments: { packageName: "com.momken.phoneagent" } }).success).toBe(false);
   });
