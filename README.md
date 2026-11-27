@@ -18,7 +18,7 @@ Android companion + remote MCP bridge. Native Kotlin/Compose, Android minSdk 26,
 
 - HTTPS endpoint and device-key setup; default endpoint is the Momken development domain.
 - Foreground service with long-poll connection to `/agent/next` and result callback to `/agent/result`.
-- MCP JSON-RPC exposes 48 tools across device control, app inventory and APK export, screen inspection, notifications, selected-storage file operations, photos/videos/music and playlists, SMS, call history, and contacts.
+- MCP JSON-RPC exposes 50 tools across device control, app inventory and APK export, screen inspection, notifications, selected-storage file operations, photos/videos/music and playlists, SMS, call history, and contacts.
 - First-run linking uses a website email/password login, one-time device code, and S256 PKCE. The server issues a unique device credential once; the app encrypts it with AES-GCM using a non-exportable Android Keystore key. The app never displays or edits the token and never stores the account password. When upgrading from v0.1.5, the old shared manually-entered token is discarded and the owner must complete this one-time web link to obtain a unique per-device credential.
 - The main screen has one Start/Stop control and two persistent permission modes: `read_only` and `full_control`. Full control is the owner's standing consent for supported MCP operations; there are no per-command approval prompts. Read-only mode rejects mutations. Android system consent dialogs (MediaProjection, Accessibility, notification access, folder selection, package installer) remain mandatory.
 - Accessibility screen-tree inspection returns visible labels, resource IDs, bounds, clickable/editable/scrollable state. Semantic actions target elements by text, content description, or Android view ID instead of relying only on coordinates.
@@ -45,21 +45,19 @@ go build -o momken-phone-agent ./cmd/phone-agent
 LISTEN_ADDR='127.0.0.1:8765' ./momken-phone-agent
 ``
 
-Configure `MOMKEN_DEVICE_TOKEN`, `MOMKEN_DEVICE_LINK_AUTH_EMAIL`, and `MOMKEN_DEVICE_LINK_AUTH_FILE` in the protected systemd environment file. `MOMKEN_MCP_TOKEN` remains an optional legacy owner token; new AI clients should use OAuth 2.1 and must not share the legacy token. `MOMKEN_OAUTH_ISSUER` and `MOMKEN_OAUTH_RESOURCE` default to the Momken development issuer and exact MCP resource URL. Never expose the plain HTTP listener directly to the internet.
+Configure `MOMKEN_DEVICE_TOKEN` and the Momken Identity OIDC client settings in the protected systemd environment file. Device linking, console login, and MCP consent all use the same Momken Identity account; no separate local owner password is used. `MOMKEN_MCP_TOKEN` remains an optional legacy owner token; new AI clients should use OAuth 2.1 and must not share the legacy token. `MOMKEN_OAUTH_ISSUER` and `MOMKEN_OAUTH_RESOURCE` define the MCP authorization-server issuer and exact resource audience. Never expose the plain HTTP listener directly to the internet.
 
 ## Permissions and privacy
 
-- Accessibility permission is used to read visible screen elements and perform actions authorized by the selected device control mode.
-- Notification access is only used by the notification tool after the user enables it.
-- Files are limited to the folder the user explicitly selects through Android's document picker.
-- Screen capture requires Android's system consent flow and a visible foreground-service notification. When the owner starts a screen-mirror session from the authenticated console, live video is streamed to that viewer; the MCP screenshot tool continues to return a JPEG only when requested.
+- Accessibility permission is used only for Android UI inspection and the explicit app-testing actions allowed by the selected device control mode.
+- Screen capture requires Android's system consent flow and a visible foreground-service notification. Screenshots and live screen streaming are returned only when explicitly requested by the owner or authorized development workflow.
+- `QUERY_ALL_PACKAGES` is retained only for installed-app inventory; APK installation uses Android's package installer and still requires owner confirmation.
+- The development-lab build does not request access to contacts, SMS, call history, media libraries, arbitrary files, or notification contents. It has no file picker or notification-listener service.
 - Use only on devices you own or administer with informed consent.
 
 ## Web Console
 
-The SaaS-style web console is an isolated Next.js application in `console/`.
-It includes `/phone-data`, a full-size Arabic/English workspace for searching contacts, viewing contact details, opening Android contact editors, reviewing SMS and call history, composing SMS drafts (owner confirms Send on the phone), browsing MediaStore photos/videos/music with open/play actions on the phone, and live notification mirroring over a 20-second long-poll loop. It uses Next.js App Router, TypeScript, Tailwind CSS v4, shadcn/ui v4 primitives,
-Lucide icons, Zod validation, and IBM Plex Sans / IBM Plex Sans Arabic fonts.
+The SaaS-style web console is an isolated Next.js application in `console/`. It focuses on device status, screen mirroring, MCP integrations, activity, and the Android development-lab tool runner. It uses Next.js App Router, TypeScript, Tailwind CSS v4, shadcn/ui v4 primitives, Lucide icons, Zod validation, and IBM Plex Sans / IBM Plex Sans Arabic fonts.
 
 ### Local development
 
@@ -94,14 +92,9 @@ npm audit
 ```
 
 
-## Android app management tools
+## Android development-lab tools
 
-The MCP endpoint now exposes `list_apps`, `open_app`, `install_app`, and `uninstall_app`. App inventory requires `QUERY_ALL_PACKAGES` (this private sideloaded test build is not intended for Play Store distribution without a package-visibility policy review). APK installation is restricted to HTTPS files hosted under `https://dev.phone.momken.com/apks/`, downloaded with a 100 MB limit, then handed to Android Package Installer through a `FileProvider`. The owner must enable “Install unknown apps” for Momken Phone Agent and confirm the installation in Android. Uninstall is limited to non-system packages, cannot remove the Agent itself, and opens Android's system confirmation UI. A normal app cannot silently install or remove packages; silent package management requires a separately enrolled Device Owner / DPC deployment.
-
-Previous test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
-
-After installing the update, allow notifications when Android asks. App installation/removal requests are surfaced as Momken notifications; tapping the notification opens Android's own confirmation UI. `install_app` accepts only APK URLs under `https://dev.phone.momken.com/apks/`. `uninstall_app` refuses the Agent itself and Android system packages.
-
+The development build exposes only the Android QA surface: device/app inventory, app launch and APK installation, Chrome navigation, Accessibility inspection and interaction, gestures, screenshots, bounded workflows, process metrics, app-private storage usage summaries, network capability status, and sanitized agent connection diagnostics. APK installation is restricted to HTTPS files hosted under `https://dev.phone.momken.com/apks/`, downloaded with a 100 MB limit, then handed to Android Package Installer. The owner must enable “Install unknown apps” for Momken Phone Agent and confirm installation in Android. App uninstall and APK export are not exposed.
 
 ## Connection recovery update (v0.1.4)
 
@@ -111,19 +104,17 @@ The Android agent now restores its foreground polling service after `MY_PACKAGE_
 ## Device linking and control modes (v0.1.6)
 
 - The app no longer asks the owner to paste a device token. It starts a five-minute device authorization request and opens `https://dev.phone.momken.com/device/authorize?user_code=...` in the browser.
-- The website asks for the configured owner email/password (`MOMKEN_DEVICE_LINK_AUTH_EMAIL`). Credentials are checked against a bcrypt hash file readable only by the backend service account. No password is returned to or stored by Android.
+- The browser redirects to Momken Identity using OIDC Authorization Code + PKCE. The verified Identity subject is shared by console sessions and MCP OAuth consent; Android never receives the browser session or an account password.
 - The owner approves the device in the website. The app polls the token endpoint with the PKCE verifier; the server returns a one-time device token. The database stores only its SHA-256 hash. Revoking the device invalidates the server token and deletes the Android Keystore key/ciphertext.
 - PostgreSQL database `momken_phone_agent` stores pending device authorization requests and active/revoked device credentials. `MOMKEN_DATABASE_URL` uses the local PostgreSQL socket; the systemd service runs as `barakanid`.
-- `read_only` allows device/app information, app inventory, screen/UI inspection, screenshots, notification reads/waits, browsing/downloading from the owner-selected folder, media discovery/playback, SMS/call-log/contact reads. `full_control` adds navigation, gestures, file upload/move/delete/rename, SMS composer launch, contact create/edit/delete intents, playlist creation, and APK export. Sensitive mutations are surfaced with console confirmation and/or Android's own system UI; SMS is never sent silently. Unknown commands and all commands while stopped are denied.
+- `read_only` allows device/app information, app inventory, screen/UI inspection, and screenshots. `full_control` adds app launch, Chrome navigation, APK installation, Accessibility actions, gestures, and screen-change waits. Personal-data, notification-reading, media, file-manager, uninstall, and APK-export commands are not part of the development-lab API. Unknown commands and all commands while stopped are denied.
 - The console no longer asks for a second confirmation on each tool. The phone's selected mode is authoritative. Android itself still controls system-level permissions and installation/uninstallation confirmation.
 
-## MCP tool catalogue (48 tools)
+## MCP tool catalogue (22 tools)
 
-`get_device_info`, `get_app_info`, `list_apps`, `open_app`, `install_app`, `uninstall_app`, `export_app_apk`, `read_page`, `get_screen_state`, `take_screenshot`, `wait_for_screen_change`, `wait_for_element`, `get_notifications`, `wait_for_notification`, `list_files`, `read_file`, `browse_storage`, `upload_file`, `download_file`, `move_file`, `open_url`, `tap`, `type_text`, `swipe`, `long_press`, `press_back`, `press_home`, `click_element`, `focus_element`, `set_element_text`, `scroll`, `create_file`, `write_file`, `delete_file`, `rename_file`, `create_directory`, `list_media`, `open_media`, `play_music`, `create_music_playlist`, `search_sms`, `send_sms`, `list_call_logs`, `search_contacts`, `get_contact`, `save_contact`, `edit_contact`, `delete_contact`.
+`android_dev_workflow`, `get_device_info`, `list_apps`, `get_app_info`, `open_app`, `open_chrome`, `install_app`, `read_page`, `get_screen_state`, `wait_for_element`, `click_element`, `focus_element`, `set_element_text`, `scroll`, `tap`, `type_text`, `swipe`, `long_press`, `press_back`, `press_home`, `take_screenshot`, `wait_for_screen_change`.
 
-Semantic Accessibility tools match visible UI nodes by `text`, `description`, or `view_id`. Storage access is limited to the owner-selected SAF tree; SD/USB access depends on the Android picker and device. MCP file upload/download is currently capped at 640 KB per operation. Media tools use MediaStore; photos/videos and individual tracks currently open in installed Android apps rather than streaming inside the console, and playlist creation depends on the device's media provider and installed player. SMS, call history, contacts, and media reads require the corresponding Android permissions; Android may restrict SMS/call-log access depending on OS policy and default-handler status. `send_sms`, contact changes, and contact deletion open native Android UI; the owner must confirm. APK export writes base and split APKs into a ZIP in the selected folder (100 MB total cap). Notification mirroring uses the console long-poll loop (20-second waits) and the `wait_for_notification` tool; it is near-real-time polling, not a persistent push channel.
-
-Previous test APK (arm64, version 0.2.1): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.1.apk
+The MCP server, OAuth scope allowlist, Android command dispatcher, and console API validator enforce the same development-lab allowlist. Removed personal-data, storage, media, notification-content, profile, and duplicate browser-task APIs are not advertised or callable. Semantic Accessibility tools match visible UI nodes by `text`, `description`, or `view_id`. APK installation is limited to the development host and requires Android's native confirmation.
 
 
 ## Screen capture activation (v0.1.7)
@@ -152,7 +143,7 @@ The HTTP MCP endpoint now supports the MCP OAuth authorization discovery flow:
 - Access tokens are stored as SHA-256 hashes in PostgreSQL. The MCP resource validates token expiry, revocation, and exact audience on each request.
 - The legacy `MOMKEN_MCP_TOKEN` remains available temporarily for existing owner integrations; it is not needed by new OAuth clients.
 
-Supported scopes: `phone:read`, `apps:read`, `apps:control`, `apps:install`, `apps:manage`, `apps:export`, `screen:read`, `screen:capture`, `ui:inspect`, `ui:control`, `notifications:read`, `files:read`, `files:write`, `files:manage`, `media:read`, `media:play`, `media:manage`, `sms:read`, `sms:send`, `calls:read`, `contacts:read`, `contacts:write`, and `browser:control`. The server filters `tools/list` and enforces the required scope again for every `tools/call`.
+Supported scopes: `phone:read`, `apps:read`, `apps:control`, `apps:install`, `screen:read`, `screen:capture`, `ui:inspect`, `ui:control`, and `browser:control` (plus `offline_access` when refresh tokens are requested). Removed personal-data, media, notification-content, storage, and APK-export scopes are rejected by OAuth.
 
 New testing tools:
 - `get_app_info`: app label, package, version, install/update timestamps and launchability.
@@ -201,3 +192,40 @@ Latest test APK (arm64, version 0.2.5): https://dev.phone.momken.com/apks/momken
 Version 0.2.5 installs a process-level uncaught-exception handler and persists screen-capture lifecycle events in the app's private files directory. On the next launch, the app surfaces a previous crash and offers a one-tap copy of the crash stack trace plus recent screen-capture events. This is intended to capture the actual device-side failure if MediaProjection consent still causes the app to exit; no logs or personal content are uploaded automatically.
 
 Latest diagnostic APK (arm64, version 0.2.5): https://dev.phone.momken.com/apks/momken-phone-agent-arm64-v0.2.5.apk
+
+
+## External ChatGPT MCP OAuth
+
+- MCP URL: `https://dev.phone.momken.com/mcp`
+- Protected-resource metadata: `/.well-known/oauth-protected-resource/mcp`
+- Authorization-server metadata: `/.well-known/oauth-authorization-server`
+- Dynamic client registration: `/oauth/register` (public client, `token_endpoint_auth_method=none`)
+- Authorization Code + PKCE S256; `resource` is bound to `https://dev.phone.momken.com/mcp`; access tokens are audience-checked and refresh tokens rotate.
+- ChatGPT stable redirect URI when issuer identification is supported: `https://chatgpt.com/connector_platform_oauth_redirect`.
+- Every development-lab tool declares its OAuth scopes; unauthenticated tool calls return the `mcp/www_authenticate` challenge. The MCP surface does not expose an account-profile lookup tool.
+
+
+## Android Development Lab MCP workflows (v0.4.4)
+
+The MCP server provides android_dev_workflow for up to 10 explicitly selected device actions in one MCP call. This reduces agent round trips while preserving per-tool OAuth scope checks and the Android companion's read-only/full-control policy. The 22-tool surface includes app inventory/launch/install, Chrome navigation, Accessibility inspection and interaction, gestures, screenshots, and screen-change waits. Personal-data, file-manager, media, notification-reading, profile, uninstall, and duplicate browser-task APIs are excluded and rejected at the MCP and console API boundaries.
+
+Screenshot tools (take_screenshot and wait_for_screen_change) return JPEG image content blocks and a ChatGPT MCP Apps screenshot viewer. The viewer receives frames through the standard MCP Apps tool-result notification and offers a Send screenshot to this chat action. It sends image content directly through the standard ui/message bridge; ChatGPT's uploadFile + imageIds widget-state path is a fallback for hosts that reject image messages. android_dev_workflow attaches each captured frame as an image block in the same MCP result and returns a structured summary of completed steps. Clients that support MCP image content can display the frame in the active AI conversation; clients without image rendering should fall back to get_screen_state and read_page.
+
+During every device command, the Android companion shows a non-interactive on-screen banner reading "AI Agent is using this device" with the current tool name. The banner remains visible for at least one second for short commands, avoiding an imperceptible flash. The foreground-service notification also changes to an active-use status as a fallback when Accessibility overlay is unavailable. `get_device_info` reports Accessibility connection, indicator visibility, current tool, and the last overlay error for diagnostics. The banner is removed after the command completes and the minimum display interval elapses. The indicator is not a permission bypass and cannot suppress Android system consent prompts.
+
+AI agent guidance is included in AGENTS.md and the .agents/skills/android-dev-lab/ and .agents/skills/android-ui-qa/ and .agents/skills/android-app-development/ skill guides. These define safe tool selection, bounded workflows, screenshot handoff, UI verification, and reporting rules.
+
+Build and verify heavy tasks with `momken-build -- command` to share caches and serialize builds; run one heavy build at a time.
+
+## Production deployment (Docker Compose)
+
+The production backend and web console are built from this repository. The backend uses the existing host PostgreSQL Unix socket and its current database; secret files and environment files remain under `/etc` and `/home/barakanid/.config`, never in Git.
+
+```sh
+docker compose build --pull
+docker compose up -d
+docker compose ps
+docker compose logs --tail=100 phone-agent console
+```
+
+The Compose services use host networking to preserve the existing loopback endpoints used by Nginx and Momken Identity. The Android APK is a client application and is not a server-side container. `docker compose down` does not remove the host database or Android source.

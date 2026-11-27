@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"momken-phone-agent/server/internal/identity"
 	"momken-phone-agent/server/internal/mcp"
 	"momken-phone-agent/server/internal/oauth"
 	"momken-phone-agent/server/internal/pairing"
@@ -40,44 +41,43 @@ func main() {
 	if err := db.PingContext(ctx); err != nil {
 		log.Fatalf("connect pairing database: %v", err)
 	}
-	authEmail := os.Getenv("MOMKEN_DEVICE_LINK_AUTH_EMAIL")
-	authFile := os.Getenv("MOMKEN_DEVICE_LINK_AUTH_FILE")
-	if authEmail == "" || authFile == "" {
-		log.Fatal("MOMKEN_DEVICE_LINK_AUTH_EMAIL and MOMKEN_DEVICE_LINK_AUTH_FILE are required")
+	issuer := os.Getenv("MOMKEN_OAUTH_ISSUER")
+	if issuer == "" {
+		issuer = "https://dev.phone.momken.com"
 	}
-	credentials, err := os.ReadFile(authFile)
+	identityIssuer := strings.TrimRight(strings.TrimSpace(os.Getenv("MOMKEN_IDENTITY_ISSUER")), "/")
+	identityClientID := strings.TrimSpace(os.Getenv("MOMKEN_IDENTITY_CLIENT_ID"))
+	identitySecretFile := strings.TrimSpace(os.Getenv("MOMKEN_IDENTITY_CLIENT_SECRET_FILE"))
+	identityRedirect := strings.TrimSpace(os.Getenv("MOMKEN_IDENTITY_REDIRECT_URL"))
+	if identityIssuer == "" || identityClientID == "" || identitySecretFile == "" || identityRedirect == "" {
+		log.Fatal("MOMKEN_IDENTITY_ISSUER, MOMKEN_IDENTITY_CLIENT_ID, MOMKEN_IDENTITY_CLIENT_SECRET_FILE and MOMKEN_IDENTITY_REDIRECT_URL must be configured together")
+	}
+	secret, err := os.ReadFile(identitySecretFile)
 	if err != nil {
-		log.Fatalf("read device link credential hash: %v", err)
+		log.Fatalf("read Momken Identity client secret: %v", err)
 	}
-	var passwordHash string
-	for _, line := range strings.Split(string(credentials), "\n") {
-		parts := strings.SplitN(strings.TrimSpace(line), ":", 2)
-		if len(parts) == 2 && strings.EqualFold(parts[0], authEmail) {
-			passwordHash = parts[1]
-			break
-		}
+	identityClient, err := identity.New(context.Background(), identity.Config{Issuer: identityIssuer, ClientID: identityClientID, ClientSecret: strings.TrimSpace(string(secret)), RedirectURL: identityRedirect}, &http.Client{Timeout: 12 * time.Second})
+	if err != nil {
+		log.Fatalf("configure Momken Identity OIDC: %v", err)
 	}
-	if passwordHash == "" {
-		log.Fatal("device link email is not present in credential hash file")
+	pairingAuth := pairing.AuthConfig{BaseURL: issuer}
+	pairingAuth.Identity = identityClient
+	log.Printf("device-link and MCP OAuth sign-in use Momken Identity issuer %s", identityIssuer)
+	resource := os.Getenv("MOMKEN_OAUTH_RESOURCE")
+	if resource == "" {
+		resource = issuer + "/mcp"
 	}
-	pairingService := pairing.New(db, r, pairing.AuthConfig{Email: authEmail, PasswordHash: passwordHash})
+	oauthService := oauth.New(db, oauth.Config{Issuer: issuer, Resource: resource})
+	if err := oauthService.Migrate(); err != nil {
+		log.Fatalf("migrate OAuth store: %v", err)
+	}
+	pairingAuth.SessionIssuer = oauthService
+	pairingService := pairing.New(db, r, pairingAuth)
 	if err := pairingService.Migrate(); err != nil {
 		log.Fatalf("migrate pairing database: %v", err)
 	}
 	if err := pairingService.LoadActiveTokens(); err != nil {
 		log.Fatalf("load paired device tokens: %v", err)
-	}
-	issuer := os.Getenv("MOMKEN_OAUTH_ISSUER")
-	if issuer == "" {
-		issuer = "https://dev.phone.momken.com"
-	}
-	resource := os.Getenv("MOMKEN_OAUTH_RESOURCE")
-	if resource == "" {
-		resource = issuer + "/mcp"
-	}
-	oauthService := oauth.New(db, oauth.Config{Issuer: issuer, Resource: resource, Email: authEmail, PasswordHash: passwordHash})
-	if err := oauthService.Migrate(); err != nil {
-		log.Fatalf("migrate OAuth store: %v", err)
 	}
 	mcpServer := mcp.NewServerWithOAuth(mcpToken, r, oauthService, resource)
 	streamRegistry := screenstream.NewRegistry()
@@ -91,6 +91,8 @@ func main() {
 	mux.Handle("/agent/", r.Handler())
 	mux.Handle("/screenstream/", streamHandler)
 	mux.Handle("/device/", pairingService.Handler())
+	mux.Handle("/identity/", pairingService.Handler())
+	mux.Handle("/console/", pairingService.Handler())
 	mux.Handle("/", oauthService.Handler())
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {

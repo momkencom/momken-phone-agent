@@ -11,7 +11,7 @@
     <string name="stopped_description">The phone is paired, but it is not accepting commands.</string>
     <string name="permission_mode">Control permissions</string>
     <string name="read_only">Read only</string>
-    <string name="read_only_description">Inspect screen, apps, files and notifications</string>
+    <string name="read_only_description">Inspect screen and apps</string>
     <string name="full_control">Full control</string>
     <string name="full_control_description">Allow supported actions without per-command prompts</string>
     <string name="link_and_start">Link device &amp; start</string>
@@ -33,17 +33,12 @@
     <string name="folder_access">Choose files folder</string>
     <string name="screen_capture">Screen capture</string>
     <string name="app_settings">App settings</string>
-    <string name="folder_saved">Folder permission saved.</string>
     <string name="screen_share_enabled">Screen sharing is active.</string>
     <string name="screen_share_denied">Screen sharing permission was not granted.</string>
     <string name="full_control_screen_consent">Approve the Android prompt to start screen sharing for full control.</string>
     <string name="full_control_screen_ready">Full control and screen sharing are ready. Android will show a notification while capturing.</string>
     <string name="full_control_needs_screen_permission">Screen sharing was not approved; the device remains in read-only mode.</string>
     <string name="screen_share_start_failed">Could not start screen sharing: %1$s</string>
-    <string name="device_administration">Device administration</string>
-    <string name="device_admin_active">Device administration is enabled. This permission does not include wiping phone data.</string>
-    <string name="device_admin_explanation">Used only to lock the screen when you request it. We do not request wiping data or changing your password.</string>
-    <string name="device_admin_description">Allows locking the phone screen on request; it cannot wipe device data.</string>
     <string name="permission_screen_unavailable">Could not open permission settings: %1$s</string>
     <string name="close">Close</string>
     <string name="notification_permission">Allow app notifications</string>
@@ -51,5 +46,11 @@
     <string name="notifications_denied">App notifications were not allowed.</string>
     <string name="background_permission">Allow unrestricted background operation</string>
     <string name="background_permission_granted">Battery optimization is disabled for this app.</string>
-    <string name="phone_data_permissions">Phone data (contacts, SMS, call history and media)</string>
+    <string name="screen_capture_permission_granted">Permission granted; starting the screen sharing service…</string>
+    <string name="diagnostics_copied">Diagnostic log copied. You can share it here.</string>
+    <string name="screen_quality_saved">Screen sharing quality saved. The setting will apply to the next session.</string>
+    <string name="accessibility_disclosure_title">Accessibility permission disclosure</string>
+    <string name="accessibility_disclosure_message">Momken Phone Agent uses Android Accessibility to read visible text and interface elements in the active app — such as labels, element IDs, screen bounds and interaction state — when you request screen inspection or an action. This information may be sent to the Momken Phone service and then to the MCP client and AI agent you connected, to carry out your request and inspect the result.</string>
+    <string name="accessibility_disclosure_warning">The screen may contain private information. Enable this permission only if you trust the connected agent, and avoid displaying passwords or sensitive data. You can decline or later disable this permission in Android Settings.</string>
+    <string name="accessibility_disclosure_accept">I understand and continue</string>
 </resources>

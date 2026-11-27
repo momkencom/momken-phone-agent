@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The Google Play distribution intentionally excludes AccessibilityService. -->
+    <application>
+        <service android:name=".permissions.PhoneAccessibilityService" tools:node="remove" />
+    </application>
+</manifest>

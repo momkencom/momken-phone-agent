@@ -6,17 +6,12 @@ object ControlModePolicy {
     const val FULL_CONTROL = "full_control"
 
     private val readOnlyTools = setOf(
-        "get_device_info", "get_app_info", "list_apps", "read_page", "get_screen_state",
-        "wait_for_element", "take_screenshot", "get_notifications", "list_files", "read_file",
-        "browse_storage", "download_file", "list_media", "open_media", "play_music",
-        "search_sms", "list_call_logs", "search_contacts", "get_contact", "wait_for_notification"
+        "get_device_info", "get_agent_diagnostics", "get_agent_process_info", "get_app_storage_info", "get_network_status", "get_agent_connection_status", "get_app_state", "assert_app_state", "get_device_metrics", "get_device_display_info", "get_app_info", "get_app_build_info", "get_app_permissions", "get_app_components", "get_app_launch_info", "list_apps", "read_page", "get_screen_state",
+        "wait_for_element", "take_screenshot"
     )
     private val supportedTools = readOnlyTools + setOf(
-        "open_url", "swipe", "long_press", "press_back", "press_home", "tap", "type_text",
-        "click_element", "focus_element", "set_element_text", "scroll", "wait_for_screen_change",
-        "open_app", "install_app", "uninstall_app", "create_file", "write_file", "delete_file",
-        "rename_file", "create_directory", "upload_file", "move_file", "send_sms",
-        "save_contact", "edit_contact", "delete_contact", "export_app_apk", "create_music_playlist"
+        "open_chrome", "swipe", "long_press", "press_back", "press_home", "tap", "type_text",
+        "click_element", "focus_element", "set_element_text", "scroll", "open_app", "install_app", "wait_for_screen_change"
     )
 
     fun requiresScreenCaptureConsent(mode: String): Boolean = mode == FULL_CONTROL

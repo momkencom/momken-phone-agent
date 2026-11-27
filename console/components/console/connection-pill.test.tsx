@@ -8,4 +8,9 @@ describe("ConnectionPill", () => {
     render(<ConnectionPill state="offline" />);
     expect(screen.getByText(/offline|غير متصل/i)).toBeTruthy();
   });
+
+  it("renders Arabic status labels when Arabic is selected", () => {
+    render(<ConnectionPill state="offline" locale="ar" />);
+    expect(screen.getByText("غير متصل")).toBeTruthy();
+  });
 });

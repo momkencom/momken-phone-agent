@@ -25,9 +25,9 @@ internal data class ScreenCaptureProfile(
 
     companion object {
         fun from(value: String?): ScreenCaptureProfile = when (value?.lowercase()) {
-            "hd" -> ScreenCaptureProfile(Mode.HD, 1920, 1080, 88)
-            "smooth" -> ScreenCaptureProfile(Mode.SMOOTH, 960, 540, 68)
-            else -> ScreenCaptureProfile(Mode.AUTO, 1280, 720, 76)
+            "hd" -> ScreenCaptureProfile(Mode.HD, 1280, 720, 78, 10)
+            "smooth" -> ScreenCaptureProfile(Mode.SMOOTH, 640, 360, 58, 15)
+            else -> ScreenCaptureProfile(Mode.AUTO, 960, 540, 68, 12)
         }
     }
 }

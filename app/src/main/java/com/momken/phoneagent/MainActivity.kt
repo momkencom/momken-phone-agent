@@ -7,8 +7,6 @@ import android.content.ClipboardManager
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.content.Context
-import android.content.ComponentName
-import android.app.admin.DevicePolicyManager
 import android.os.PowerManager
 import android.util.Log
 import android.content.res.Configuration
@@ -26,6 +24,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -49,10 +49,11 @@ class MainActivity : ComponentActivity() {
     private val enabled = mutableStateOf(false)
     private val mode = mutableStateOf(ControlModePolicy.READ_ONLY)
     private val screenQuality = mutableStateOf("auto")
+    private val themeMode = mutableStateOf(AppThemePolicy.SYSTEM)
     private val busy = mutableStateOf(false)
     private val message = mutableStateOf("")
     private val lastCrashReport = mutableStateOf<String?>(null)
-    private val showPermissionsDialog = mutableStateOf(false)
+    private val showAccessibilityDisclosure = mutableStateOf(false)
     private var pendingFullControlConsent = false
     private val screenCapture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         Log.i("MomkenScreen", "MediaProjection result=${result.resultCode}, data=${result.data != null}, pendingFullControl=$pendingFullControlConsent")
@@ -64,7 +65,7 @@ class MainActivity : ComponentActivity() {
                     .putExtra(ScreenCaptureService.EXTRA_DATA, result.data)
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
                 CrashDiagnostics.record(this, "Requested ScreenCaptureService start after user consent")
-                message.value = "تم منح الإذن؛ جارٍ تشغيل خدمة مشاركة الشاشة..."
+                message.value = getString(R.string.screen_capture_permission_granted)
             } catch (error: Exception) {
                 Log.e("MomkenScreen", "Unable to start MediaProjection service", error)
                 CrashDiagnostics.record(this, "Activity failed to start capture service: ${error.stackTraceToString()}")
@@ -115,20 +116,12 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         message.value = getString(if (granted) R.string.notifications_granted else R.string.notifications_denied)
     }
-    private val phoneDataPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        val granted = grants.filterValues { it }.keys.size
-        message.value = if (granted > 0) "تم منح $granted من صلاحيات بيانات الهاتف" else "لم يتم منح صلاحيات بيانات الهاتف"
-    }
-    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            getSharedPreferences("agent", MODE_PRIVATE).edit().putString("folder_uri", uri.toString()).apply()
-            message.value = getString(R.string.folder_saved)
-        }
-    }
+
 
     override fun attachBaseContext(newBase: Context) {
-        val language = newBase.getSharedPreferences("agent", MODE_PRIVATE).getString("app_language", "ar") ?: "ar"
+        val systemLanguage = newBase.resources.configuration.locales[0].language
+        val initialLanguage = AppLocalePolicy.initialLanguage(systemLanguage)
+        val language = newBase.getSharedPreferences("agent", MODE_PRIVATE).getString("app_language", initialLanguage) ?: initialLanguage
         val config = Configuration(newBase.resources.configuration)
         config.setLocale(Locale.forLanguageTag(language))
         super.attachBaseContext(newBase.createConfigurationContext(config))
@@ -161,136 +154,83 @@ class MainActivity : ComponentActivity() {
         val statusFilter = IntentFilter(ScreenCaptureService.ACTION_STATUS)
         if (Build.VERSION.SDK_INT >= 33) ContextCompat.registerReceiver(this, screenCaptureStatusReceiver, statusFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(screenCaptureStatusReceiver, statusFilter)
+        val agentPrefs = getSharedPreferences("agent", MODE_PRIVATE)
+        themeMode.value = AppThemePolicy.normalize(agentPrefs.getString("theme_mode", AppThemePolicy.SYSTEM))
+        val savedEndpoint = agentPrefs.getString("endpoint", null)
+        val environmentEndpoint = AgentEndpoint.migrateKnownEnvironmentEndpoint(savedEndpoint, BuildConfig.DEFAULT_ENDPOINT)
+        if (environmentEndpoint != savedEndpoint) agentPrefs.edit().putString("endpoint", environmentEndpoint).apply()
         clearLegacyCredential()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(
-                primary = MaterialTheme.colorScheme.primary,
-                secondary = MaterialTheme.colorScheme.secondary,
-                surface = MaterialTheme.colorScheme.surface
-            )) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    Column(
-                        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-                                    Text("M", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
-                                }
-                                Column {
-                                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text(stringResource(R.string.app_subtitle), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            TextButton(onClick = { toggleLanguage() }) { Text(stringResource(R.string.language_switch)) }
+            PhoneAgentRoot(
+                paired = paired.value,
+                enabled = enabled.value,
+                mode = mode.value,
+                busy = busy.value,
+                message = message.value,
+                deviceId = getSharedPreferences("agent", MODE_PRIVATE).getString("device_id", null),
+                version = BuildConfig.VERSION_NAME,
+                screenQuality = screenQuality.value,
+                themeMode = themeMode.value,
+                crashReport = lastCrashReport.value,
+                diagnostics = CrashDiagnostics.readEvents(this@MainActivity),
+                onPair = { beginPairing() },
+                onStartStop = { if (enabled.value) stopAgent() else startAgent() },
+                onModeChange = { setMode(it) },
+                onPermissions = { action ->
+                    when (action) {
+                        "accessibility" -> {
+                            val accepted = getSharedPreferences("agent", MODE_PRIVATE).getBoolean("accessibility_disclosure_accepted_v1", false)
+                            if (AccessibilityDisclosurePolicy.shouldShowDisclosure(accepted)) showAccessibilityDisclosure.value = true
+                            else openPermission()
                         }
-                        Spacer(Modifier.weight(1f))
-                        Box(
-                            Modifier.size(104.dp).clip(CircleShape).background(if (enabled.value) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("M", modifier = Modifier, color = if (enabled.value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.displaySmall)
-                        }
-                        Spacer(Modifier.height(22.dp))
-                        Text(
-                            text = when { !paired.value -> stringResource(R.string.link_title); enabled.value -> stringResource(R.string.device_running); else -> stringResource(R.string.device_stopped) },
-                            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = when { !paired.value -> stringResource(R.string.link_description); enabled.value -> stringResource(R.string.running_description); else -> stringResource(R.string.stopped_description) },
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(28.dp))
-                        if (paired.value) {
-                            Text(stringResource(R.string.permission_mode), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(10.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                ModeCard(Modifier.weight(1f), stringResource(R.string.read_only), stringResource(R.string.read_only_description), mode.value == ControlModePolicy.READ_ONLY, !busy.value) {
-                                    setMode(ControlModePolicy.READ_ONLY)
-                                }
-                                ModeCard(Modifier.weight(1f), stringResource(R.string.full_control), stringResource(R.string.full_control_description), mode.value == ControlModePolicy.FULL_CONTROL, !busy.value) {
-                                    setMode(ControlModePolicy.FULL_CONTROL)
-                                }
-                            }
-                            Spacer(Modifier.height(22.dp))
-                        }
-                        Button(
-                            onClick = {
-                                when {
-                                    !paired.value -> beginPairing()
-                                    enabled.value -> stopAgent()
-                                    else -> startAgent()
-                                }
-                            },
-                            enabled = !busy.value,
-                            modifier = Modifier.fillMaxWidth().height(64.dp),
-                            shape = RoundedCornerShape(20.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (enabled.value) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                        ) {
-                            if (busy.value) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                            else Text("⏻", style = MaterialTheme.typography.titleLarge)
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                when { !paired.value -> stringResource(R.string.link_and_start); enabled.value -> stringResource(R.string.stop_device); else -> stringResource(R.string.start_device) },
-                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
-                            )
-                        }
-                        if (showPermissionsDialog.value) {
-                            AlertDialog(
-                                onDismissRequest = { showPermissionsDialog.value = false },
-                                title = { Text(stringResource(R.string.permissions)) },
-                                text = {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        PermissionAction(stringResource(R.string.accessibility)) { showPermissionsDialog.value = false; openPermission(0) }
-                                        PermissionAction(stringResource(R.string.notification_permission)) { showPermissionsDialog.value = false; requestNotificationPermission() }
-                                        PermissionAction(stringResource(R.string.notifications)) { showPermissionsDialog.value = false; openPermission(1) }
-                                        PermissionAction(stringResource(R.string.phone_data_permissions)) { showPermissionsDialog.value = false; requestPhoneDataPermissions() }
-                                        Text("جودة مشاركة الشاشة / Screen quality", style = MaterialTheme.typography.labelLarge)
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            listOf("auto" to "Auto", "hd" to "HD", "smooth" to "Smooth").forEach { (value, label) ->
-                                                FilterChip(selected = screenQuality.value == value, onClick = {
-                                                    screenQuality.value = value
-                                                    getSharedPreferences("agent", MODE_PRIVATE).edit().putString("screen_quality_mode", value).apply()
-                                                    message.value = "تم اختيار $label؛ سيُطبّق عند بدء جلسة مشاركة الشاشة التالية"
-                                                }, label = { Text(label) })
-                                            }
-                                        }
-                                        PermissionAction(stringResource(R.string.screen_capture)) { showPermissionsDialog.value = false; requestScreenCaptureFromPermissions() }
-                                        PermissionAction(stringResource(R.string.folder_access)) { showPermissionsDialog.value = false; folderPicker.launch(null) }
-                                        PermissionAction(stringResource(R.string.device_administration)) { showPermissionsDialog.value = false; requestDeviceAdmin() }
-                                        PermissionAction(stringResource(R.string.background_permission)) { showPermissionsDialog.value = false; requestBackgroundPermission() }
-                                        PermissionAction(stringResource(R.string.app_settings)) { showPermissionsDialog.value = false; openPermission(4) }
-                                    }
-                                },
-                                confirmButton = { TextButton(onClick = { showPermissionsDialog.value = false }) { Text(stringResource(R.string.close)) } }
-                            )
-                        }
-                        if (message.value.isNotBlank()) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(message.value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                        }
-                        if (lastCrashReport.value != null) {
-                            Spacer(Modifier.height(8.dp))
-                            Text("تم رصد إغلاق غير متوقع في تشغيل سابق. أرسل تقرير الخطأ للمطور.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                        }
-                        TextButton(onClick = {
-                            val report = "${lastCrashReport.value.orEmpty()}\n\n--- Screen capture events ---\n${CrashDiagnostics.readEvents(this@MainActivity)}"
-                            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Momken diagnostics", report))
-                            message.value = "تم نسخ سجل التشخيص؛ أرسله هنا"
-                        }) { Text("نسخ سجل التشخيص") }
-                        Spacer(Modifier.height(16.dp))
-                        if (paired.value) {
-                            TextButton(onClick = { showPermissionsDialog.value = true }) { Text(stringResource(R.string.permissions)) }
-                            TextButton(onClick = { disconnectDevice() }, enabled = !busy.value) { Text(stringResource(R.string.disconnect_device), color = MaterialTheme.colorScheme.error) }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Text(stringResource(R.string.security_footer), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                        "screen" -> requestScreenCaptureFromPermissions()
+                        "background" -> requestBackgroundPermission()
                     }
+                },
+                onCopyDiagnostics = {
+                    val report = "${lastCrashReport.value.orEmpty()}\n\n--- Screen capture events ---\n${CrashDiagnostics.readEvents(this@MainActivity)}"
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Momken diagnostics", report))
+                    message.value = getString(R.string.diagnostics_copied)
+                },
+                onDisconnect = { disconnectDevice() },
+                onQualityChange = { value ->
+                    screenQuality.value = value
+                    getSharedPreferences("agent", MODE_PRIVATE).edit().putString("screen_quality_mode", value).apply()
+                    message.value = getString(R.string.screen_quality_saved)
+                },
+                onLanguageChange = { toggleLanguage() },
+                onThemeChange = { value ->
+                    val normalized = AppThemePolicy.normalize(value)
+                    themeMode.value = normalized
+                    getSharedPreferences("agent", MODE_PRIVATE).edit().putString("theme_mode", normalized).apply()
+                }
+            )
+            if (showAccessibilityDisclosure.value) {
+                MomkenPhoneAgentTheme(themeMode.value) {
+                    AlertDialog(
+                    onDismissRequest = { showAccessibilityDisclosure.value = false },
+                    title = { Text(stringResource(R.string.accessibility_disclosure_title), fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                            Text(stringResource(R.string.accessibility_disclosure_message), style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(12.dp))
+                            Text(stringResource(R.string.accessibility_disclosure_warning), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            getSharedPreferences("agent", MODE_PRIVATE).edit().putBoolean("accessibility_disclosure_accepted_v1", true).apply()
+                            showAccessibilityDisclosure.value = false
+                            openPermission()
+                        }) { Text(stringResource(R.string.accessibility_disclosure_accept)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showAccessibilityDisclosure.value = false }) { Text(stringResource(R.string.close)) }
+                    }
+                    )
                 }
             }
         }
@@ -320,7 +260,7 @@ class MainActivity : ComponentActivity() {
                 }
                 DeviceCredentialStore.save(this@MainActivity, result.token)
                 getSharedPreferences("agent", MODE_PRIVATE).edit()
-                    .putString("endpoint", "https://dev.phone.momken.com")
+                    .putString("endpoint", BuildConfig.DEFAULT_ENDPOINT)
                     .putString("device_id", result.deviceId)
                     .putString("control_mode", ControlModePolicy.READ_ONLY)
                     .putBoolean("enabled", true).apply()
@@ -387,13 +327,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openPermission(which: Int) {
+    private fun openPermission() {
         try {
-            when (which) {
-                0 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                1 -> startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
-                4 -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            }
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } catch (error: Exception) {
             message.value = getString(R.string.permission_screen_unavailable, error.message ?: "")
         }
@@ -408,31 +344,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestPhoneDataPermissions() {
-        val permissions = mutableListOf(
-            Manifest.permission.READ_CONTACTS,
-            Manifest.permission.READ_SMS,
-            Manifest.permission.READ_CALL_LOG
-        )
-        if (Build.VERSION.SDK_INT >= 33) {
-            permissions += Manifest.permission.READ_MEDIA_IMAGES
-            permissions += Manifest.permission.READ_MEDIA_VIDEO
-            permissions += Manifest.permission.READ_MEDIA_AUDIO
-            if (Build.VERSION.SDK_INT >= 34) permissions += Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-        } else {
-            permissions += Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        val missing = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) message.value = "صلاحيات بيانات الهاتف مفعّلة بالفعل"
-        else phoneDataPermissions.launch(missing.toTypedArray())
-    }
-
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else message.value = getString(R.string.notifications_granted)
-    }
-
     private fun requestBackgroundPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val power = getSystemService(PowerManager::class.java)
@@ -442,22 +353,6 @@ class MainActivity : ComponentActivity() {
             }
             try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
             catch (error: Exception) { message.value = getString(R.string.permission_screen_unavailable, error.message ?: "") }
-        }
-    }
-
-    private fun requestDeviceAdmin() {
-        val component = ComponentName(this, com.momken.phoneagent.admin.MomkenDeviceAdminReceiver::class.java)
-        val manager = getSystemService(DevicePolicyManager::class.java)
-        if (manager.isAdminActive(component)) {
-            message.value = getString(R.string.device_admin_active)
-            return
-        }
-        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
-            putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, getString(R.string.device_admin_explanation))
-        }
-        try { startActivity(intent) } catch (error: Exception) {
-            message.value = getString(R.string.permission_screen_unavailable, error.message ?: "")
         }
     }
 

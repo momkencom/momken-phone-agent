@@ -46,4 +46,20 @@ class DeviceScreenStreamClientTest {
             ScreenSessionTicket("session_123456789012345678901234", "short")
         }
     }
+    @Test fun closeAsyncRunsConnectionPoolCleanupOffCallingThread() {
+        val client = DeviceScreenStreamClient()
+        val callerThread = Thread.currentThread()
+        val completed = java.util.concurrent.CountDownLatch(1)
+        var cleanupThread: Thread? = null
+
+        client.closeAsync {
+            cleanupThread = Thread.currentThread()
+            completed.countDown()
+        }
+
+        org.junit.Assert.assertTrue("cleanup should complete", completed.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        org.junit.Assert.assertNotNull(cleanupThread)
+        org.junit.Assert.assertNotSame("network cleanup must not run on caller/main thread", callerThread, cleanupThread)
+    }
+
 }

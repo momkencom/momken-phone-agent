@@ -54,9 +54,18 @@ class DeviceScreenStreamClient {
         return client.newWebSocket(request, listener)
     }
 
-    fun close() {
-        client.dispatcher.cancelAll()
-        client.connectionPool.evictAll()
+    /** OkHttp may perform blocking TLS socket shutdown while evicting pooled connections. */
+    fun closeAsync(onComplete: () -> Unit = {}) {
+        Thread({
+            try {
+                client.dispatcher.cancelAll()
+                client.connectionPool.evictAll()
+            } catch (error: Exception) {
+                android.util.Log.w("MomkenPhoneAgent", "Screen stream client cleanup failed", error)
+            } finally {
+                onComplete()
+            }
+        }, "momken-screen-client-cleanup").start()
     }
 
     companion object {

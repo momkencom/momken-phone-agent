@@ -1,0 +1,68 @@
+name: momken-phone-agent
+services:
+  phone-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: momken-phone-agent:production
+    network_mode: host
+    env_file:
+      - /etc/momken-phone-agent-prod.env
+    volumes:
+      - /var/run/postgresql:/var/run/postgresql:ro
+      - /etc/momken-phone-agent-identity/identity-client-secret:/etc/momken-phone-agent-identity/identity-client-secret:ro
+      - /home/barakanid/.config/momken-phone-agent-prod/device-link.htpasswd:/home/barakanid/.config/momken-phone-agent-prod/device-link.htpasswd:ro
+    user: "5001:5001"
+    group_add: ["114"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8775/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  console:
+    build:
+      context: .
+      dockerfile: Dockerfile.console
+    image: momken-phone-agent-console:production
+    network_mode: host
+    env_file:
+      - /etc/momken-phone-agent-prod.env
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 127.0.0.1
+      PORT: "3015"
+      NEXT_DIST_DIR: .next-prod
+      MOMKEN_BACKEND_URL: http://127.0.0.1:8775
+      SITE_INDEXING_ENABLED: "false"
+      NEXT_PUBLIC_GITHUB_REPO_URL: https://github.com/dawoodalbarakani/momken-phone-agent
+    user: "5001:5001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /app/.next-prod/cache:rw,nosuid,nodev,size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    depends_on:
+      phone-agent:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3015/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s

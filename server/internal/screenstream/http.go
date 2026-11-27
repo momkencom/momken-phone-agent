@@ -17,7 +17,7 @@ type TokenValidator interface {
 
 type DeviceAuthenticator interface {
 	DeviceIDForToken(token string) (string, bool)
-	SingleActiveDeviceID() (string, bool)
+	LatestActiveDeviceID() (string, bool)
 }
 
 type HTTPHandler struct {
@@ -88,7 +88,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		token := bearerToken(r)
 		deviceID, ok := h.devices.DeviceIDForToken(token)
 		if !ok && h.legacyDeviceToken != "" && len(token) == len(h.legacyDeviceToken) && subtle.ConstantTimeCompare([]byte(token), []byte(h.legacyDeviceToken)) == 1 {
-			deviceID, ok = h.devices.SingleActiveDeviceID()
+			deviceID, ok = h.devices.LatestActiveDeviceID()
 		}
 		if !ok || deviceID == "" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)

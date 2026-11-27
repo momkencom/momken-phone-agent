@@ -67,6 +67,36 @@ export async function getConsoleStatus(
   }
 }
 
+export type ConsoleSession = {
+  authenticated: boolean;
+  user: { subject: string; email: string };
+  expires_at: string;
+};
+
+export async function getConsoleSession(
+  cookieHeader: string,
+  fetcher: Fetcher = fetch,
+  env: ServerEnvironment = process.env,
+): Promise<ConsoleSession | null> {
+  const allowed = cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith("momken_phone_session=") || part.startsWith("momken_device_session="));
+  if (allowed.length === 0) return null;
+
+  try {
+    const response = await request(fetcher, `${backendUrl(env)}/console/session`, {
+      headers: { cookie: allowed.join("; ") },
+    }, 3_500);
+    if (!response.ok) return null;
+    const session = await response.json() as ConsoleSession;
+    if (session.authenticated !== true || typeof session.user?.subject !== "string" || typeof session.expires_at !== "string") return null;
+    return session;
+  } catch {
+    return null;
+  }
+}
+
 export async function callPhoneTool(
   name: AllowedToolName,
   args: Record<string, unknown>,

@@ -35,7 +35,7 @@ internal class NativeScreenCaptureEngine(
     private val reader: ImageReader
     private val display: VirtualDisplay
     @Volatile private var socket: WebSocket? = null
-    @Volatile private var lastFrameAt = 0L
+    @Volatile private var lastFrameAtNanos = 0L
 
     init {
         val manager = appContext.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -69,16 +69,16 @@ internal class NativeScreenCaptureEngine(
 
     private fun captureLatest(source: ImageReader) {
         if (stopped.get()) return
-        val now = SystemClock.elapsedRealtime()
-        // JPEG-over-WebSocket is intentionally capped to 10fps to bound bandwidth and CPU.
-        if (now - lastFrameAt < 150L) {
+        val now = SystemClock.elapsedRealtimeNanos()
+        // Respect the selected profile's frame rate and always acquire the newest image.
+        if (!profile.shouldCapture(now, lastFrameAtNanos)) {
             source.acquireLatestImage()?.close()
             return
         }
         val image = try { source.acquireLatestImage() } catch (error: Exception) {
             Log.w(TAG, "Could not acquire screen image", error); null
         } ?: return
-        lastFrameAt = now
+        lastFrameAtNanos = now
         val jpeg = try { encodeJpeg(image) } catch (error: Exception) {
             Log.w(TAG, "Could not encode native screen frame", error); null
         } finally { image.close() }
@@ -136,6 +136,6 @@ internal class NativeScreenCaptureEngine(
     companion object {
         private const val TAG = "MomkenNativeScreen"
         private const val MAX_FRAME_BYTES = 2 * 1024 * 1024
-        private const val MAX_QUEUED_BYTES = 4L * 1024 * 1024
+        private const val MAX_QUEUED_BYTES = 1L * 1024 * 1024
     }
 }

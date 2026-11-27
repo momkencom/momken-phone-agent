@@ -38,3 +38,11 @@ server/momken-phone-agent*
 
 # Timestamped local rollback snapshots
 server.pre-*/
+
+# Alternate Next.js build directory for the development console
+**/.next-design/
+
+console/.next-i18n/
+
+# Generated Next.js build directories (including named production/preview builds)
+**/.next*/

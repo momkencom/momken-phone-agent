@@ -5,6 +5,7 @@ import { Monitor, Play, Square, Wifi, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConsole } from "@/components/console/locale-provider";
+import { LatestFrameBuffer } from "@/lib/latest-frame-buffer";
 
 type SessionPayload = { sessionId: string; viewerTicket: string; expiresAt: string };
 type Signal = { type: string; message?: string };
@@ -13,18 +14,62 @@ type StreamState = "idle" | "creating" | "waiting" | "live" | "error";
 export function ScreenMirrorPanel() {
   const { locale } = useConsole();
   const ar = locale === "ar";
-  const imageRef = useRef<HTMLImageElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pendingFramesRef = useRef(new LatestFrameBuffer<Blob>());
+  const decodingRef = useRef(false);
+  const frameGenerationRef = useRef(0);
   const socketRef = useRef<WebSocket | null>(null);
   const sessionRef = useRef<string | null>(null);
-  const objectUrlRef = useRef<string | null>(null);
   const viewerTimeoutRef = useRef<number | null>(null);
   const [state, setState] = useState<StreamState>("idle");
   const [error, setError] = useState("");
 
   const clearFrame = useCallback(() => {
-    if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
-    objectUrlRef.current = null;
-    if (imageRef.current) imageRef.current.removeAttribute("src");
+    frameGenerationRef.current += 1;
+    const canvas = canvasRef.current;
+    if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+    pendingFramesRef.current.take();
+  }, []);
+
+  const renderLatestFrame = useCallback(async () => {
+    if (decodingRef.current) return;
+    decodingRef.current = true;
+    const generation = frameGenerationRef.current;
+    try {
+      while (pendingFramesRef.current.hasPending) {
+        const frame = pendingFramesRef.current.take();
+        if (!frame) continue;
+        const bitmap = await createImageBitmap(frame);
+        if (generation !== frameGenerationRef.current) {
+          bitmap.close();
+          continue;
+        }
+        // If decoding took longer than the frame interval, discard this stale
+        // bitmap and render only the newest frame waiting in the one-slot buffer.
+        if (pendingFramesRef.current.hasPending) {
+          bitmap.close();
+          continue;
+        }
+        const canvas = canvasRef.current;
+        const context = canvas?.getContext("2d", { alpha: false });
+        if (canvas && context) {
+          if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+          }
+          context.drawImage(bitmap, 0, 0);
+          setState("live");
+        }
+        bitmap.close();
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not decode screen frame");
+      setState("error");
+    } finally {
+      // The loop drains any frames queued while decoding. Once this flag is
+      // cleared, a later socket message can start the next render pass.
+      decodingRef.current = false;
+    }
   }, []);
 
   const stop = useCallback(async () => {
@@ -89,13 +134,11 @@ export function ScreenMirrorPanel() {
         }
         const frame = event.data instanceof Blob ? event.data : new Blob([event.data], { type: "image/jpeg" });
         if (frame.size === 0) return;
-        const nextUrl = URL.createObjectURL(frame);
-        if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
-        objectUrlRef.current = nextUrl;
-        if (imageRef.current) imageRef.current.src = nextUrl;
+        // Keep only the newest pending frame; never queue seconds of stale video.
+        pendingFramesRef.current.push(frame);
+        void renderLatestFrame();
         if (viewerTimeoutRef.current !== null) window.clearTimeout(viewerTimeoutRef.current);
         viewerTimeoutRef.current = null;
-        setState("live");
       };
       socket.onerror = () => {
         setState("error");
@@ -111,7 +154,7 @@ export function ScreenMirrorPanel() {
       sessionRef.current = null;
       if (id) await fetch(`/api/console/screenstream?sessionId=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => undefined);
     }
-  }, [ar, clearFrame, state]);
+  }, [ar, clearFrame, renderLatestFrame, state]);
 
   useEffect(() => () => {
     if (viewerTimeoutRef.current !== null) window.clearTimeout(viewerTimeoutRef.current);
@@ -144,7 +187,7 @@ export function ScreenMirrorPanel() {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl bg-black">
-          <img ref={imageRef} alt={ar ? "بث شاشة الهاتف" : "Phone screen stream"} className="h-full w-full object-contain" />
+          <canvas ref={canvasRef} role="img" aria-label={ar ? "بث شاشة الهاتف" : "Phone screen stream"} className="h-full w-full object-contain" />
           {state !== "live" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-950 text-zinc-300"><Monitor className="size-10 opacity-60" /><p className="text-sm">{state === "waiting" ? (ar ? "افتح تطبيق الهاتف وفعّل مشاركة الشاشة" : "Open the phone app and enable screen sharing") : (ar ? "ستظهر شاشة الهاتف هنا" : "Your phone screen will appear here")}</p></div>}
         </div>
         {error && <p role="alert" className="rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
@@ -152,7 +195,7 @@ export function ScreenMirrorPanel() {
           <Button onClick={() => void start()} disabled={busy}><Play className="me-2 size-4" />{ar ? "بدء المشاهدة" : "Start viewing"}</Button>
           <Button variant="outline" onClick={() => void stop()} disabled={!busy && state !== "error"}><Square className="me-2 size-4" />{ar ? "إيقاف" : "Stop"}</Button>
         </div>
-        <p className="text-xs leading-5 text-muted-foreground">{ar ? "ملاحظة: البث الحالي صور JPEG بمعدل يصل إلى 10 إطارات في الثانية، دون WebRTC أو مكتبات JNI خارجية." : "JPEG frame streaming up to 10fps. This path does not initialize WebRTC or external JNI libraries."}</p>
+        <p className="text-xs leading-5 text-muted-foreground">{ar ? "بث JPEG متكيف مع عرض أحدث إطار فقط لمنع تراكم الإطارات القديمة، دون WebRTC أو مكتبات JNI خارجية." : "Adaptive JPEG streaming with latest-frame rendering to prevent stale-frame backlog. This path does not initialize WebRTC or external JNI libraries."}</p>
       </CardContent>
     </Card>
   </div>;

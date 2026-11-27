@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { PHONE_TOOLS } from "../tools";
 
-describe("phone tool control metadata", () => {
-  it("delegates authorization to the persistent phone permission mode, not per-tool prompts", () => {
-    expect(PHONE_TOOLS.length).toBe(48);
-    expect(PHONE_TOOLS.find((tool) => tool.name === "send_sms")?.requiresConfirmation).toBe(true);
-    expect(PHONE_TOOLS.find((tool) => tool.name === "save_contact")?.requiresConfirmation).toBe(true);
-    expect(PHONE_TOOLS.find((tool) => tool.name === "delete_file")?.requiresConfirmation).toBe(true);
+describe("Android development-lab tool catalog", () => {
+  it("exposes only the focused app-testing toolset", () => {
+    const names = PHONE_TOOLS.map((tool) => tool.name);
+    expect(names).toHaveLength(25);
+    for (const name of ["get_device_info", "get_agent_process_info", "get_app_storage_info", "get_network_status", "get_agent_connection_status", "list_apps", "get_app_info", "open_app", "open_chrome", "install_app", "read_page", "get_screen_state", "wait_for_element", "click_element", "focus_element", "set_element_text", "scroll", "tap", "type_text", "swipe", "long_press", "press_back", "press_home", "take_screenshot", "wait_for_screen_change"]) {
+      expect(names).toContain(name);
+    }
   });
-  it("exposes app metadata, screen waiting, gestures, semantic actions and scoped file operations", () => {
-    for (const name of ["get_screen_state", "get_app_info", "wait_for_element", "wait_for_screen_change", "swipe", "long_press", "press_back", "press_home", "click_element", "focus_element", "set_element_text", "scroll", "create_file", "write_file", "delete_file", "rename_file", "create_directory", "browse_storage", "upload_file", "download_file", "move_file", "list_media", "open_media", "play_music", "search_sms", "send_sms", "list_call_logs", "search_contacts", "get_contact", "save_contact", "export_app_apk", "wait_for_notification", "create_music_playlist", "edit_contact", "delete_contact"] as const) {
-      expect(PHONE_TOOLS.find((item) => item.name === name)).toBeDefined();
+  it("does not expose personal-data, media, file-manager or account tools", () => {
+    const names = PHONE_TOOLS.map((tool) => tool.name);
+    for (const name of ["send_sms", "search_sms", "search_contacts", "get_contact", "list_call_logs", "list_media", "play_music", "create_music_playlist", "browse_storage", "upload_file", "download_file", "move_file", "delete_file", "get_notifications", "wait_for_notification", "export_app_apk", "uninstall_app", "open_url"]) {
+      expect(names).not.toContain(name);
     }
   });
 });

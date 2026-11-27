@@ -12,14 +12,14 @@ import (
 type ambiguousDeviceAuthenticator struct{}
 
 func (ambiguousDeviceAuthenticator) DeviceIDForToken(string) (string, bool) { return "", false }
-func (ambiguousDeviceAuthenticator) SingleActiveDeviceID() (string, bool)   { return "", false }
+func (ambiguousDeviceAuthenticator) LatestActiveDeviceID() (string, bool)   { return "device-new", true }
 
 type fakeDeviceAuthenticator struct{}
 
 func (fakeDeviceAuthenticator) DeviceIDForToken(token string) (string, bool) {
 	return "device-1", token == "device-token"
 }
-func (fakeDeviceAuthenticator) SingleActiveDeviceID() (string, bool) { return "device-1", true }
+func (fakeDeviceAuthenticator) LatestActiveDeviceID() (string, bool) { return "device-1", true }
 
 type fakeValidator struct {
 	scopes []string
@@ -124,7 +124,7 @@ func TestLegacyRelayCredentialResolvesOnlyActivePairedDevice(t *testing.T) {
 	}
 }
 
-func TestLegacyRelayCredentialFailsClosedWhenMultipleDevicesAreActive(t *testing.T) {
+func TestLegacyRelayCredentialResolvesMostRecentlyPairedDeviceWhenMultipleDevicesAreActive(t *testing.T) {
 	handler := NewHTTPHandler(NewRegistry(), NewHub(), nil, "", "")
 	handler.SetDeviceAuthenticator(ambiguousDeviceAuthenticator{})
 	handler.SetLegacyDeviceToken("relay-legacy")
@@ -132,8 +132,17 @@ func TestLegacyRelayCredentialFailsClosedWhenMultipleDevicesAreActive(t *testing
 	request.Header.Set("Authorization", "Bearer relay-legacy")
 	result := httptest.NewRecorder()
 	handler.ServeHTTP(result, request)
-	if result.Code != http.StatusUnauthorized {
-		t.Fatalf("ambiguous device lookup must fail closed, got %d", result.Code)
+	if result.Code != http.StatusOK {
+		t.Fatalf("expected most recently paired device to resolve, got %d", result.Code)
+	}
+	var payload struct {
+		DeviceID string `json:"deviceId"`
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.DeviceID != "device-new" {
+		t.Fatalf("expected latest device-new, got %q", payload.DeviceID)
 	}
 }
 

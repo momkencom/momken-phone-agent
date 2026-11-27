@@ -18,8 +18,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 type Config struct{ Issuer, Resource, Email, PasswordHash string }
@@ -29,17 +27,45 @@ type Service struct {
 	mu     sync.Mutex
 	failed map[string][]time.Time
 }
+type authorizationCopy struct {
+	lang, direction, heading, description, approve, deny, revoke, signOut string
+}
+
+func authorizationPageCopy(acceptLanguage string) authorizationCopy {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(acceptLanguage)), "ar") {
+		return authorizationCopy{
+			lang: "ar", direction: "rtl", heading: "ربط",
+			description: "راجع صلاحيات الوصول التي يطلبها وكيل الذكاء الاصطناعي قبل الموافقة.",
+			approve:     "الموافقة على الوصول", deny: "رفض",
+			revoke: "يمكنك إلغاء وصول هذا الوكيل لاحقاً.", signOut: "تسجيل الخروج",
+		}
+	}
+	return authorizationCopy{
+		lang: "en", direction: "ltr", heading: "Connect",
+		description: "Sign in to Momken and review the access requested by this AI agent.",
+		approve:     "Approve access", deny: "Deny",
+		revoke: "You can revoke this agent's access later.", signOut: "Sign out",
+	}
+}
+
 type AccessTokenValidator interface {
 	ValidateAccessToken(token, audience string) ([]string, bool)
 }
 
 var supportedScopes = map[string]bool{
-	"phone:read": true, "apps:read": true, "apps:control": true, "apps:install": true, "apps:manage": true,
+	"phone:read": true, "apps:read": true, "apps:control": true, "apps:install": true,
 	"screen:read": true, "screen:capture": true, "ui:inspect": true, "ui:control": true,
-	"notifications:read": true, "files:read": true, "files:write": true, "files:manage": true,
-	"media:read": true, "media:play": true, "media:manage": true, "sms:read": true, "sms:send": true,
-	"calls:read": true, "contacts:read": true, "contacts:write": true, "apps:export": true,
 	"browser:control": true, "offline_access": true,
+}
+// legacyScopes are accepted only to let ChatGPT connections created against an
+// older scope catalog reconnect. normalizeScopes deliberately drops them, so
+// they are never shown as granted permissions or embedded in issued tokens.
+var legacyScopes = map[string]bool{
+	"contacts:read": true, "contacts:write": true,
+	"sms:read": true, "sms:send": true, "calls:read": true,
+	"media:read": true, "media:play": true, "media:manage": true,
+	"files:read": true, "files:write": true, "files:manage": true,
+	"apps:export": true, "apps:manage": true, "notifications:read": true,
 }
 
 func New(db *sql.DB, c Config) *Service {
@@ -87,11 +113,16 @@ CREATE TABLE IF NOT EXISTS phone_oauth_csrf_tokens (
  token_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES phone_oauth_clients(client_id) ON DELETE CASCADE,
  request_hash TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE phone_oauth_csrf_tokens ADD COLUMN IF NOT EXISTS request_query TEXT NOT NULL DEFAULT '';
+ALTER TABLE phone_oauth_csrf_tokens ADD COLUMN IF NOT EXISTS session_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE phone_oauth_csrf_tokens ADD COLUMN IF NOT EXISTS consumed_at TIMESTAMPTZ;
+ALTER TABLE phone_oauth_csrf_tokens ADD COLUMN IF NOT EXISTS result_url TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS phone_oauth_csrf_expiry_idx ON phone_oauth_csrf_tokens(expires_at);
 CREATE TABLE IF NOT EXISTS phone_oauth_sessions (
- session_hash TEXT PRIMARY KEY, subject TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ session_hash TEXT PRIMARY KEY, subject TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  expires_at TIMESTAMPTZ NOT NULL, revoked_at TIMESTAMPTZ
 );
+ALTER TABLE phone_oauth_sessions ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS phone_oauth_sessions_expiry_idx ON phone_oauth_sessions(expires_at,revoked_at);
 CREATE TABLE IF NOT EXISTS phone_oauth_login_csrf_tokens (
  token_hash TEXT PRIMARY KEY, return_to_hash TEXT NOT NULL, return_to TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL
@@ -173,10 +204,31 @@ func validRedirectURI(raw string) bool {
 	ip := net.ParseIP(host)
 	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
+func sameStringSet(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, v := range got {
+		if seen[v] {
+			return false
+		}
+		seen[v] = true
+	}
+	for _, v := range want {
+		if !seen[v] {
+			return false
+		}
+	}
+	return true
+}
 func normalizeScopes(raw string) ([]string, error) {
 	seen := map[string]bool{}
 	out := []string{}
 	for _, v := range strings.Fields(raw) {
+		if legacyScopes[v] {
+			continue
+		}
 		if !supportedScopes[v] {
 			return nil, fmt.Errorf("unsupported scope: %s", v)
 		}
@@ -229,8 +281,12 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b struct {
-		ClientName   string   `json:"client_name"`
-		RedirectURIs []string `json:"redirect_uris"`
+		ClientName              string   `json:"client_name"`
+		RedirectURIs            []string `json:"redirect_uris"`
+		GrantTypes              []string `json:"grant_types"`
+		ResponseTypes           []string `json:"response_types"`
+		TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+		Scope                   string   `json:"scope"`
 	}
 	if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&b); e != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid_client_metadata"})
@@ -239,6 +295,24 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 	if len(b.RedirectURIs) == 0 || len(b.RedirectURIs) > 10 {
 		writeJSON(w, 400, map[string]string{"error": "invalid_redirect_uri"})
 		return
+	}
+	if len(b.GrantTypes) > 0 && !sameStringSet(b.GrantTypes, []string{"authorization_code", "refresh_token"}) {
+		writeJSON(w, 400, map[string]string{"error": "invalid_client_metadata"})
+		return
+	}
+	if len(b.ResponseTypes) > 0 && !sameStringSet(b.ResponseTypes, []string{"code"}) {
+		writeJSON(w, 400, map[string]string{"error": "invalid_client_metadata"})
+		return
+	}
+	if b.TokenEndpointAuthMethod != "" && b.TokenEndpointAuthMethod != "none" {
+		writeJSON(w, 400, map[string]string{"error": "invalid_client_metadata"})
+		return
+	}
+	if b.Scope != "" {
+		if _, err := normalizeScopes(b.Scope); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid_scope"})
+			return
+		}
 	}
 	seen := map[string]bool{}
 	for _, u := range b.RedirectURIs {
@@ -265,7 +339,7 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "server_error"})
 		return
 	}
-	writeJSON(w, 201, map[string]any{"client_id": id, "client_name": name, "redirect_uris": b.RedirectURIs, "token_endpoint_auth_method": "none", "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}, "scope": strings.Join(scopeNames(), " ")})
+	writeJSON(w, 201, map[string]any{"client_id": id, "client_id_issued_at": time.Now().Unix(), "client_name": name, "redirect_uris": b.RedirectURIs, "token_endpoint_auth_method": "none", "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}, "scope": strings.Join(scopeNames(), " ")})
 }
 
 const sessionCookieName = "momken_phone_session"
@@ -285,75 +359,103 @@ func (s *Service) sessionSubject(r *http.Request) (string, bool) {
 	return subject, err == nil && subject != ""
 }
 
+// LookupBrowserSession validates a durable OAuth browser session for console SSO.
+func (s *Service) LookupBrowserSession(token string) (string, string, time.Time, bool) {
+	if s.db == nil || strings.TrimSpace(token) == "" {
+		return "", "", time.Time{}, false
+	}
+	var subject, email string
+	var expires time.Time
+	err := s.db.QueryRow(`SELECT subject,email,expires_at FROM phone_oauth_sessions WHERE session_hash=$1 AND revoked_at IS NULL AND expires_at>now()`, hashToken(token)).Scan(&subject, &email, &expires)
+	return subject, email, expires, err == nil && subject != "" && time.Now().Before(expires)
+}
+
+// CreateBrowserSession issues the OAuth approval session for a verified Momken Identity subject.
+// The raw cookie value is returned only to the trusted pairing callback and is never persisted.
+func (s *Service) CreateBrowserSession(subject, email string, identityExpiry time.Time) (string, time.Time, error) {
+	if s.db == nil || strings.TrimSpace(subject) == "" {
+		return "", time.Time{}, errors.New("valid Momken Identity subject and OAuth database are required")
+	}
+	expires := time.Now().Add(8 * time.Hour)
+	if !identityExpiry.IsZero() && identityExpiry.Before(expires) {
+		expires = identityExpiry
+	}
+	if !expires.After(time.Now()) {
+		return "", time.Time{}, errors.New("Momken Identity session is expired")
+	}
+	token, err := randomToken(32)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	_, err = s.db.Exec(`INSERT INTO phone_oauth_sessions(session_hash,subject,email,expires_at) VALUES($1,$2,$3,$4)`, hashToken(token), subject, strings.TrimSpace(email), expires)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return token, expires, nil
+}
+
+func (s *Service) IdentityLoginFailure(returnTo, errorCode string) (string, bool) {
+	if !safeAuthorizeReturnTo(returnTo) || s.db == nil {
+		return "", false
+	}
+	u, err := url.Parse(returnTo)
+	if err != nil {
+		return "", false
+	}
+	v := u.Query()
+	clientID, redirect := v.Get("client_id"), v.Get("redirect_uri")
+	if clientID == "" || !validRedirectURI(redirect) || v.Get("response_type") != "code" || v.Get("code_challenge_method") != "S256" || len(v.Get("code_challenge")) != 43 || v.Get("resource") != s.config.Resource || v.Get("state") == "" {
+		return "", false
+	}
+	scopes, scopeErr := normalizeScopes(v.Get("scope"))
+	if scopeErr != nil || len(scopes) == 0 {
+		return "", false
+	}
+	var raw []byte
+	if err := s.db.QueryRow(`SELECT redirect_uris FROM phone_oauth_clients WHERE client_id=$1`, clientID).Scan(&raw); err != nil {
+		return "", false
+	}
+	var redirects []string
+	if json.Unmarshal(raw, &redirects) != nil || !contains(redirects, redirect) {
+		return "", false
+	}
+	callback, err := url.Parse(redirect)
+	if err != nil {
+		return "", false
+	}
+	q := callback.Query()
+	q.Set("error", errorCode)
+	q.Set("error_description", "Momken Identity sign-in was not completed")
+	q.Set("state", v.Get("state"))
+	q.Set("iss", s.config.Issuer)
+	callback.RawQuery = q.Encode()
+	return callback.String(), true
+}
+
+func (s *Service) RevokeBrowserSession(token string) error {
+	if token == "" || s.db == nil {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE phone_oauth_sessions SET revoked_at=now() WHERE session_hash=$1 AND revoked_at IS NULL`, hashToken(token))
+	return err
+}
+
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", 405)
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16384)
 	if r.Method == http.MethodGet {
 		returnTo := r.URL.Query().Get("return_to")
 		if !safeAuthorizeReturnTo(returnTo) {
 			http.Error(w, "invalid login return target", 400)
 			return
 		}
-		csrf, err := randomToken(24)
-		if err != nil {
-			http.Error(w, "server error", 500)
-			return
-		}
-		if _, err = s.db.Exec(`INSERT INTO phone_oauth_login_csrf_tokens(token_hash,return_to_hash,return_to,expires_at) VALUES($1,$2,$3,now()+interval '10 minutes')`, hashToken(csrf), hashToken(returnTo), returnTo); err != nil {
-			http.Error(w, "server error", 500)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
-		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · Momken</title><body style="font:16px system-ui;background:#f4f6fa;display:grid;min-height:100vh;place-items:center;color:#172033"><main style="background:white;padding:28px;border-radius:20px;width:min(420px,calc(100%% - 40px))"><h1>Sign in to Momken</h1><p>Sign in to review the AI agent's access request.</p><form method="post" action="/oauth/login"><input type="hidden" name="csrf" value="%s"><input type="hidden" name="return_to" value="%s"><label>Email</label><input type="email" name="email" autocomplete="username" required style="display:block;width:100%%;padding:12px;margin:8px 0 16px;box-sizing:border-box"><label>Password</label><input type="password" name="password" autocomplete="current-password" required style="display:block;width:100%%;padding:12px;margin:8px 0;box-sizing:border-box"><button style="width:100%%;padding:14px;margin-top:20px;background:#4f46e5;color:white;border:0;border-radius:10px;font-weight:700">Sign in</button></form></main></body></html>`, html.EscapeString(csrf), html.EscapeString(returnTo))
+		target := "/console/login?return_to=" + url.QueryEscape(returnTo)
+		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid request", 400)
-		return
-	}
-	csrf, returnTo := strings.TrimSpace(r.Form.Get("csrf")), r.Form.Get("return_to")
-	if csrf == "" || !safeAuthorizeReturnTo(returnTo) {
-		http.Error(w, "invalid csrf token", 403)
-		return
-	}
-	var storedReturn string
-	err := s.db.QueryRow(`DELETE FROM phone_oauth_login_csrf_tokens WHERE token_hash=$1 AND return_to_hash=$2 AND expires_at>now() RETURNING return_to`, hashToken(csrf), hashToken(returnTo)).Scan(&storedReturn)
-	if err != nil || storedReturn != returnTo {
-		http.Error(w, "invalid csrf token", 403)
-		return
-	}
-	ip := clientIP(r)
-	if !s.loginAllowed(ip) {
-		http.Error(w, "too many sign-in attempts", 429)
-		return
-	}
-	email := strings.ToLower(strings.TrimSpace(r.Form.Get("email")))
-	hash := strings.Replace(s.config.PasswordHash, "$2y$", "$2a$", 1)
-	if s.config.Email == "" || hash == "" || email != strings.ToLower(s.config.Email) || bcrypt.CompareHashAndPassword([]byte(hash), []byte(r.Form.Get("password"))) != nil {
-		s.recordFailed(ip)
-		http.Error(w, "Email or password is incorrect. Return to the agent and try linking again.", 401)
-		return
-	}
-	s.clearFailed(ip)
-	if old, cookieErr := r.Cookie(sessionCookieName); cookieErr == nil && old.Value != "" {
-		_, _ = s.db.Exec(`UPDATE phone_oauth_sessions SET revoked_at=now() WHERE session_hash=$1 AND revoked_at IS NULL`, hashToken(old.Value))
-	}
-	token, err := randomToken(32)
-	if err != nil {
-		http.Error(w, "server error", 500)
-		return
-	}
-	if _, err = s.db.Exec(`INSERT INTO phone_oauth_sessions(session_hash,subject,expires_at) VALUES($1,$2,now()+interval '8 hours')`, hashToken(token), s.config.Email); err != nil {
-		http.Error(w, "server error", 500)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: token, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: 8 * 60 * 60})
-	http.Redirect(w, r, returnTo, http.StatusSeeOther)
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 }
 
 func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
@@ -366,6 +468,17 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: "", Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0)})
 	http.Redirect(w, r, s.config.Issuer+"/", http.StatusSeeOther)
+}
+
+func authorizationRequestValues(v url.Values) url.Values {
+	keys := []string{"response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "resource", "scope", "state"}
+	out := url.Values{}
+	for _, key := range keys {
+		if values, ok := v[key]; ok && len(values) > 0 {
+			out.Set(key, values[0])
+		}
+	}
+	return out
 }
 
 func authorizationReturnTo(v url.Values) string {
@@ -393,24 +506,54 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request", 400)
 		return
 	}
-	if _, ok := s.sessionSubject(r); !ok {
-		http.Redirect(w, r, "/oauth/login?return_to="+url.QueryEscape(authorizationReturnTo(r.Form)), http.StatusSeeOther)
-		return
-	}
 	csrf := strings.TrimSpace(r.Form.Get("csrf"))
-	clientID, redirect := r.Form.Get("client_id"), r.Form.Get("redirect_uri")
 	if csrf == "" || len(csrf) > 128 {
-		http.Error(w, "invalid csrf token", 403)
+		http.Error(w, "invalid or expired approval token; restart the connection", http.StatusForbidden)
 		return
 	}
-	var csrfClientID, csrfRequest string
-	errCSRF := s.db.QueryRow(`DELETE FROM phone_oauth_csrf_tokens WHERE token_hash=$1 AND expires_at>now() RETURNING client_id,request_hash`, hashToken(csrf)).Scan(&csrfClientID, &csrfRequest)
-	if errCSRF != nil || csrfClientID != clientID || subtle.ConstantTimeCompare([]byte(csrfRequest), []byte(authorizationRequestHash(r.Form))) != 1 {
-		http.Error(w, "invalid csrf token", 403)
+
+	// Serialize approval attempts on the nonce row. Embedded OAuth browsers can
+	// retry a form POST after the first request has already succeeded. Retain the
+	// original callback briefly and replay the same redirect instead of treating
+	// the browser retry as a second authorization or showing a misleading error.
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		http.Error(w, "could not process approval", http.StatusInternalServerError)
 		return
 	}
+	defer tx.Rollback()
+	var clientID, requestQuery, subject, resultURL string
+	var csrfExpires, sessionExpires time.Time
+	var consumedAt sql.NullTime
+	var sessionRevoked sql.NullTime
+	err = tx.QueryRowContext(r.Context(), `SELECT c.client_id,c.request_query,c.expires_at,c.consumed_at,c.result_url,s.subject,s.expires_at,s.revoked_at FROM phone_oauth_csrf_tokens AS c JOIN phone_oauth_sessions AS s ON s.session_hash=c.session_hash WHERE c.token_hash=$1 FOR UPDATE OF c`, hashToken(csrf)).Scan(&clientID, &requestQuery, &csrfExpires, &consumedAt, &resultURL, &subject, &sessionExpires, &sessionRevoked)
+	if err != nil || !csrfExpires.After(time.Now()) || !sessionExpires.After(time.Now()) || sessionRevoked.Valid {
+		http.Error(w, "approval token expired or session is no longer valid; restart the connection", http.StatusForbidden)
+		return
+	}
+	if consumedAt.Valid {
+		if resultURL == "" {
+			http.Error(w, "approval token expired or already used; restart the connection", http.StatusForbidden)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "could not complete approval", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, resultURL, http.StatusSeeOther)
+		return
+	}
+
+	authorizationValues, parseErr := url.ParseQuery(requestQuery)
+	if parseErr != nil {
+		http.Error(w, "invalid authorization transaction", 400)
+		return
+	}
+	decision := r.Form.Get("decision")
+	authorizationValues.Set("decision", decision)
+	redirect := authorizationValues.Get("redirect_uri")
 	var raw []byte
-	if e := s.db.QueryRow(`SELECT redirect_uris FROM phone_oauth_clients WHERE client_id=$1`, clientID).Scan(&raw); e != nil {
+	if e := tx.QueryRowContext(r.Context(), `SELECT redirect_uris FROM phone_oauth_clients WHERE client_id=$1`, clientID).Scan(&raw); e != nil {
 		http.Error(w, "invalid client", 400)
 		return
 	}
@@ -419,57 +562,66 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid redirect_uri", 400)
 		return
 	}
-	challenge, resource := r.Form.Get("code_challenge"), r.Form.Get("resource")
-	if r.Form.Get("response_type") != "code" || r.Form.Get("code_challenge_method") != "S256" || len(challenge) != 43 || resource != s.config.Resource {
+	challenge, resource := authorizationValues.Get("code_challenge"), authorizationValues.Get("resource")
+	if authorizationValues.Get("response_type") != "code" || authorizationValues.Get("code_challenge_method") != "S256" || len(challenge) != 43 || resource != s.config.Resource {
 		http.Error(w, "invalid authorization request", 400)
 		return
 	}
-	scopes, e := normalizeScopes(r.Form.Get("scope"))
+	scopes, e := normalizeScopes(authorizationValues.Get("scope"))
 	if e != nil || len(scopes) == 0 {
 		http.Error(w, "invalid scope", 400)
 		return
 	}
-	subject, authenticated := s.sessionSubject(r)
-	if !authenticated {
-		http.Error(w, "authentication required", http.StatusUnauthorized)
+	if subject == "" {
+		http.Error(w, "approval session is no longer valid; restart the connection", http.StatusUnauthorized)
 		return
 	}
-	if r.Form.Get("decision") == "deny" {
+
+	var callbackURL string
+	if decision == "deny" {
 		target, _ := url.Parse(redirect)
 		q := target.Query()
 		q.Set("error", "access_denied")
 		q.Set("error_description", "The resource owner denied the request")
-		if state := r.Form.Get("state"); state != "" {
+		if state := authorizationValues.Get("state"); state != "" {
 			q.Set("state", state)
 		}
 		q.Set("iss", s.config.Issuer)
 		target.RawQuery = q.Encode()
-		http.Redirect(w, r, target.String(), http.StatusSeeOther)
+		callbackURL = target.String()
+	} else {
+		if decision != "" && decision != "approve" {
+			http.Error(w, "invalid decision", 400)
+			return
+		}
+		code, e := randomToken(32)
+		if e != nil {
+			http.Error(w, "could not issue authorization code", 500)
+			return
+		}
+		if _, e = tx.ExecContext(r.Context(), `INSERT INTO phone_oauth_codes(code_hash,client_id,redirect_uri,code_challenge,scope,audience,subject,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '90 seconds')`, hashToken(code), clientID, redirect, challenge, strings.Join(scopes, " "), resource, subject); e != nil {
+			http.Error(w, "could not issue authorization code", 500)
+			return
+		}
+		target, _ := url.Parse(redirect)
+		q := target.Query()
+		q.Set("code", code)
+		if state := authorizationValues.Get("state"); state != "" {
+			q.Set("state", state)
+		}
+		q.Set("iss", s.config.Issuer)
+		target.RawQuery = q.Encode()
+		callbackURL = target.String()
+	}
+	if _, err = tx.ExecContext(r.Context(), `UPDATE phone_oauth_csrf_tokens SET consumed_at=now(),result_url=$2 WHERE token_hash=$1 AND consumed_at IS NULL`, hashToken(csrf), callbackURL); err != nil {
+		http.Error(w, "could not complete approval", http.StatusInternalServerError)
 		return
 	}
-	if decision := r.Form.Get("decision"); decision != "" && decision != "approve" {
-		http.Error(w, "invalid decision", 400)
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "could not complete approval", http.StatusInternalServerError)
 		return
 	}
-	code, e := randomToken(32)
-	if e != nil {
-		http.Error(w, "could not issue authorization code", 500)
-		return
-	}
-	_, e = s.db.Exec(`INSERT INTO phone_oauth_codes(code_hash,client_id,redirect_uri,code_challenge,scope,audience,subject,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '90 seconds')`, hashToken(code), clientID, redirect, challenge, strings.Join(scopes, " "), resource, subject)
-	if e != nil {
-		http.Error(w, "could not issue authorization code", 500)
-		return
-	}
-	target, _ := url.Parse(redirect)
-	q := target.Query()
-	q.Set("code", code)
-	if state := r.Form.Get("state"); state != "" {
-		q.Set("state", state)
-	}
-	q.Set("iss", s.config.Issuer)
-	target.RawQuery = q.Encode()
-	http.Redirect(w, r, target.String(), http.StatusSeeOther)
+	http.Redirect(w, r, callbackURL, http.StatusSeeOther)
 }
 func (s *Service) renderAuthorize(w http.ResponseWriter, r *http.Request, message string) {
 	v := r.URL.Query()
@@ -494,7 +646,8 @@ func (s *Service) renderAuthorize(w http.ResponseWriter, r *http.Request, messag
 		http.Error(w, "invalid scope", 400)
 		return
 	}
-	if _, ok := s.sessionSubject(r); !ok {
+	_, authenticated := s.sessionSubject(r)
+	if !authenticated {
 		http.Redirect(w, r, "/oauth/login?return_to="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 		return
 	}
@@ -503,7 +656,13 @@ func (s *Service) renderAuthorize(w http.ResponseWriter, r *http.Request, messag
 		http.Error(w, "server error", 500)
 		return
 	}
-	if _, e = s.db.Exec(`INSERT INTO phone_oauth_csrf_tokens(token_hash,client_id,request_hash,expires_at) VALUES($1,$2,$3,now()+interval '10 minutes')`, hashToken(csrf), id, authorizationRequestHash(v)); e != nil {
+	requestQuery := authorizationRequestValues(v).Encode()
+	sessionCookie, cookieErr := r.Cookie(sessionCookieName)
+	if cookieErr != nil || sessionCookie.Value == "" {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	if _, e = s.db.Exec(`INSERT INTO phone_oauth_csrf_tokens(token_hash,client_id,request_hash,request_query,session_hash,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '10 minutes')`, hashToken(csrf), id, authorizationRequestHash(v), requestQuery, hashToken(sessionCookie.Value)); e != nil {
 		http.Error(w, "server error", 500)
 		return
 	}
@@ -520,9 +679,11 @@ func (s *Service) renderAuthorize(w http.ResponseWriter, r *http.Request, messag
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize · Momken</title><body style="font:16px system-ui;background:#f4f6fa;display:grid;min-height:100vh;place-items:center;color:#172033"><main style="background:white;padding:28px;border-radius:20px;width:min(440px,calc(100%% - 40px))"><h2>Connect %s</h2><p>Sign in to Momken and review the access requested by this AI agent.</p><ul>%s</ul>%s<form method="post" action="/oauth/authorize">%s%s%s%s%s%s%s%s%s<button name="decision" value="approve" style="width:100%%;padding:14px;margin-top:20px;background:#4f46e5;color:white;border:0;border-radius:10px;font-weight:700">Approve access</button> <button name="decision" value="deny" style="width:100%%;padding:12px;margin-top:8px;background:#fff;color:#344054;border:1px solid #d0d5dd;border-radius:10px">Deny</button></form><p>You can revoke this agent's access later.</p><form method="post" action="/oauth/logout"><button style="background:none;border:0;color:#475467;text-decoration:underline;padding:8px">Sign out</button></form></main></body></html>`,
-		html.EscapeString(name), list.String(), errHTML, hidden("csrf", csrf), hidden("client_id", id), hidden("redirect_uri", redirect), hidden("response_type", "code"), hidden("code_challenge", v.Get("code_challenge")), hidden("code_challenge_method", "S256"), hidden("resource", s.config.Resource), hidden("scope", strings.Join(scopes, " ")), hidden("state", v.Get("state")))
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+	copy := authorizationPageCopy(r.Header.Get("Accept-Language"))
+	w.Header().Set("Content-Language", copy.lang)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" dir="%s"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s · Momken</title><body style="font:16px system-ui;background:#f4f6fa;display:grid;min-height:100vh;place-items:center;color:#172033"><main style="background:white;padding:28px;border-radius:20px;width:min(440px,calc(100%% - 40px))"><h2>%s %s</h2><p>%s</p><ul>%s</ul>%s<form method="post" action="/oauth/authorize">%s<button name="decision" value="approve" style="width:100%%;padding:14px;margin-top:20px;background:#4f46e5;color:white;border:0;border-radius:10px;font-weight:700">%s</button> <button name="decision" value="deny" style="width:100%%;padding:12px;margin-top:8px;background:#fff;color:#344054;border:1px solid #d0d5dd;border-radius:10px">%s</button></form><p>%s</p><form method="post" action="/console/logout"><button style="background:none;border:0;color:#475467;text-decoration:underline;padding:8px">%s</button></form></main></body></html>`,
+		copy.lang, copy.direction, html.EscapeString(copy.heading+" · Momken"), copy.heading, html.EscapeString(name), html.EscapeString(copy.description), list.String(), errHTML, hidden("csrf", csrf), html.EscapeString(copy.approve), html.EscapeString(copy.deny), html.EscapeString(copy.revoke), html.EscapeString(copy.signOut))
 }
 func (s *Service) token(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

@@ -14,6 +14,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"golang.org/x/crypto/bcrypt"
+	"momken-phone-agent/server/internal/mcp"
 )
 
 func TestOAuthAuthorizationCodeLifecycle(t *testing.T) {
@@ -59,8 +60,17 @@ func TestOAuthAuthorizationCodeLifecycle(t *testing.T) {
 		t.Fatalf("DCR response must advertise refresh_token: %s", regRec.Body.String())
 	}
 	defer db.Exec(`DELETE FROM phone_oauth_clients WHERE client_id=$1`, client.ClientID)
+	deniedQuery := url.Values{"response_type": {"code"}, "client_id": {client.ClientID}, "redirect_uri": {redirect}, "code_challenge": {strings.Repeat("a", 43)}, "code_challenge_method": {"S256"}, "resource": {resource}, "scope": {"phone:read"}, "state": {"denied-state"}}
+	deniedURL, denied := service.IdentityLoginFailure("/oauth/authorize?"+deniedQuery.Encode(), "access_denied")
+	if !denied {
+		t.Fatal("Momken Identity denial should return a validated OAuth error callback")
+	}
+	deniedCallback, parseErr := url.Parse(deniedURL)
+	if parseErr != nil || deniedCallback.Query().Get("error") != "access_denied" || deniedCallback.Query().Get("state") != "denied-state" || deniedCallback.Query().Get("iss") != issuer {
+		t.Fatalf("invalid issuer-bound OAuth denial: %q %v", deniedURL, parseErr)
+	}
 	sessionValue := "lifecycle-test-session"
-	if _, err = db.Exec(`INSERT INTO phone_oauth_sessions(session_hash,subject,expires_at) VALUES($1,$2,now()+interval '1 hour') ON CONFLICT(session_hash) DO UPDATE SET revoked_at=NULL,expires_at=now()+interval '1 hour'`, hashToken(sessionValue), "owner@example.invalid"); err != nil {
+	if _, err = db.Exec(`INSERT INTO phone_oauth_sessions(session_hash,subject,expires_at) VALUES($1,$2,now()+interval '1 hour') ON CONFLICT(session_hash) DO UPDATE SET revoked_at=NULL,expires_at=now()+interval '1 hour'`, hashToken(sessionValue), "oidc-subject-owner-001"); err != nil {
 		t.Fatal(err)
 	}
 	defer db.Exec(`DELETE FROM phone_oauth_sessions WHERE session_hash=$1`, hashToken(sessionValue))
@@ -68,13 +78,19 @@ func TestOAuthAuthorizationCodeLifecycle(t *testing.T) {
 	verifier := "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-	query := url.Values{"response_type": {"code"}, "client_id": {client.ClientID}, "redirect_uri": {redirect}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "resource": {resource}, "scope": {"phone:read apps:read apps:control apps:install apps:manage screen:read screen:capture ui:inspect ui:control notifications:read files:read files:write browser:control"}, "state": {"state-123"}}
+	query := url.Values{"response_type": {"code"}, "client_id": {client.ClientID}, "redirect_uri": {redirect}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "resource": {resource}, "scope": {"phone:read apps:read apps:control apps:install screen:read screen:capture ui:inspect ui:control browser:control"}, "state": {"state-123"}}
 	get := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+query.Encode(), nil)
 	get.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionValue})
 	getRec := httptest.NewRecorder()
 	handler.ServeHTTP(getRec, get)
 	if getRec.Code != http.StatusOK {
 		t.Fatalf("authorization page status=%d body=%s", getRec.Code, getRec.Body.String())
+	}
+	// The approval form redirects to the registered OAuth callback. CSP form-action
+	// is enforced across the redirect chain, so restricting it to 'self' blocks
+	// ChatGPT's callback navigation even after the server issues the code.
+	if policy := getRec.Header().Get("Content-Security-Policy"); strings.Contains(policy, "form-action") {
+		t.Fatalf("consent CSP must not restrict the OAuth callback redirect chain: %q", policy)
 	}
 	csrf := ""
 	const marker = `name="csrf" value="`
@@ -87,10 +103,11 @@ func TestOAuthAuthorizationCodeLifecycle(t *testing.T) {
 	if csrf == "" {
 		t.Fatal("authorization page did not include a CSRF form token")
 	}
-	form := url.Values{"csrf": {csrf}, "client_id": {client.ClientID}, "redirect_uri": {redirect}, "response_type": {"code"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "resource": {resource}, "scope": {"apps:control apps:install apps:manage apps:read browser:control files:read files:write notifications:read phone:read screen:capture screen:read ui:control ui:inspect"}, "state": {"state-123"}, "decision": {"approve"}}
+	form := url.Values{"csrf": {csrf}, "decision": {"approve"}} // OAuth parameters must come from the server-stored consent transaction, not client-echoed hidden fields.
 	post := httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(form.Encode()))
 	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	post.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionValue})
+	// Embedded OAuth browsers may suppress SameSite cookies on a form POST.
+	// The server-side, one-time consent transaction must still complete safely.
 	postRec := httptest.NewRecorder()
 	handler.ServeHTTP(postRec, post)
 	if postRec.Code != http.StatusSeeOther {
@@ -101,8 +118,11 @@ func TestOAuthAuthorizationCodeLifecycle(t *testing.T) {
 	replayApproval.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionValue})
 	replayApprovalRec := httptest.NewRecorder()
 	handler.ServeHTTP(replayApprovalRec, replayApproval)
-	if replayApprovalRec.Code != http.StatusForbidden {
-		t.Fatalf("CSRF nonce replay status=%d body=%s", replayApprovalRec.Code, replayApprovalRec.Body.String())
+	if replayApprovalRec.Code != http.StatusSeeOther {
+		t.Fatalf("idempotent consent retry status=%d body=%s", replayApprovalRec.Code, replayApprovalRec.Body.String())
+	}
+	if replayApprovalRec.Header().Get("Location") != postRec.Header().Get("Location") {
+		t.Fatalf("consent retry redirected to a different callback: first=%q retry=%q", postRec.Header().Get("Location"), replayApprovalRec.Header().Get("Location"))
 	}
 	callback, err := url.Parse(postRec.Header().Get("Location"))
 	if err != nil {
@@ -111,6 +131,31 @@ func TestOAuthAuthorizationCodeLifecycle(t *testing.T) {
 	code := callback.Query().Get("code")
 	if code == "" || callback.Query().Get("state") != "state-123" {
 		t.Fatalf("invalid authorization redirect: %s", postRec.Header().Get("Location"))
+	}
+
+	// A pending approval must stop working if the user logs out after opening
+	// the consent page, even though the final embedded POST has no cookie.
+	secondConsent := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+query.Encode(), nil)
+	secondConsent.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionValue})
+	secondConsentRec := httptest.NewRecorder()
+	handler.ServeHTTP(secondConsentRec, secondConsent)
+	secondCSRF := extractHiddenValue(secondConsentRec.Body.String(), "csrf")
+	if secondCSRF == "" {
+		t.Fatal("second consent page missing CSRF nonce")
+	}
+	logout := httptest.NewRequest(http.MethodPost, "/oauth/logout", nil)
+	logout.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionValue})
+	logoutRec := httptest.NewRecorder()
+	handler.ServeHTTP(logoutRec, logout)
+	if logoutRec.Code != http.StatusSeeOther {
+		t.Fatalf("logout status=%d", logoutRec.Code)
+	}
+	revokedApproval := httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(url.Values{"csrf": {secondCSRF}, "decision": {"approve"}}.Encode()))
+	revokedApproval.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	revokedApprovalRec := httptest.NewRecorder()
+	handler.ServeHTTP(revokedApprovalRec, revokedApproval)
+	if revokedApprovalRec.Code != http.StatusForbidden {
+		t.Fatalf("revoked session approval status=%d body=%s", revokedApprovalRec.Code, revokedApprovalRec.Body.String())
 	}
 
 	exchange := func() *httptest.ResponseRecorder {
@@ -133,9 +178,26 @@ func TestOAuthAuthorizationCodeLifecycle(t *testing.T) {
 		t.Fatalf("bad token response: %v", err)
 	}
 	scopes, valid := service.ValidateAccessToken(tokenBody.AccessToken, resource)
-	if !valid || len(scopes) != 13 {
+	if !valid || len(scopes) != 9 {
 		t.Fatalf("token validation failed: valid=%v scopes=%v", valid, scopes)
 	}
+	mcpServer := mcp.NewServerWithOAuth("", nil, service, resource)
+	listCall := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":44,"method":"tools/list"}`))
+	listCall.Header.Set("Authorization", "Bearer "+tokenBody.AccessToken)
+	listCallRec := httptest.NewRecorder()
+	mcpServer.Handler().ServeHTTP(listCallRec, listCall)
+	var mcpResult struct {
+		Result struct {
+			Tools []map[string]any `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(listCallRec.Body.Bytes(), &mcpResult); err != nil || listCallRec.Code != http.StatusOK {
+		t.Fatalf("authenticated MCP tool discovery failed: status=%d err=%v body=%s", listCallRec.Code, err, listCallRec.Body.String())
+	}
+	if len(mcpResult.Result.Tools) != 22 {
+		t.Fatalf("expected 22 dev-lab tools, got %d", len(mcpResult.Result.Tools))
+	}
+
 	refreshValues := url.Values{"grant_type": {"refresh_token"}, "client_id": {client.ClientID}, "refresh_token": {tokenBody.RefreshToken}, "resource": {resource}}
 	refreshReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(refreshValues.Encode()))
 	refreshReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -154,6 +216,7 @@ func TestOAuthAuthorizationCodeLifecycle(t *testing.T) {
 	if _, valid = service.ValidateAccessToken(rotated.AccessToken, resource); !valid {
 		t.Fatal("rotated access token should be valid before reuse detection")
 	}
+
 	reuseReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(refreshValues.Encode()))
 	reuseReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	reuseRec := httptest.NewRecorder()
@@ -193,13 +256,9 @@ func TestOAuthLoginResumeAndSessionBasedConsent(t *testing.T) {
 	if err = db.Ping(); err != nil {
 		t.Fatal(err)
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte("oauth-integration-test-password"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
 	issuer := "https://oauth-login-test.invalid"
 	resource := issuer + "/mcp"
-	s := New(db, Config{Issuer: issuer, Resource: resource, Email: "owner@example.invalid", PasswordHash: string(hash)})
+	s := New(db, Config{Issuer: issuer, Resource: resource})
 	if err = s.Migrate(); err != nil {
 		t.Fatal(err)
 	}
@@ -234,66 +293,45 @@ func TestOAuthLoginResumeAndSessionBasedConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loginGet := httptest.NewRequest(http.MethodGet, loginURL.String(), nil)
 	loginRec := httptest.NewRecorder()
-	h.ServeHTTP(loginRec, loginGet)
-	if loginRec.Code != http.StatusOK {
-		t.Fatalf("login page: %d %s", loginRec.Code, loginRec.Body.String())
+	h.ServeHTTP(loginRec, httptest.NewRequest(http.MethodGet, loginURL.String(), nil))
+	if loginRec.Code != http.StatusSeeOther {
+		t.Fatalf("OAuth login did not delegate to Momken Identity: %d %s", loginRec.Code, loginRec.Body.String())
 	}
-	loginCSRF := extractHiddenValue(loginRec.Body.String(), "csrf")
-	if loginCSRF == "" {
-		t.Fatal("login page missing CSRF nonce")
-	}
-	oldSession := "pre-login-session-to-rotate"
-	if _, err = db.Exec(`INSERT INTO phone_oauth_sessions(session_hash,subject,expires_at) VALUES($1,$2,now()+interval '1 hour') ON CONFLICT(session_hash) DO UPDATE SET revoked_at=NULL,expires_at=now()+interval '1 hour'`, hashToken(oldSession), "owner@example.invalid"); err != nil {
+	identityLogin, err := url.Parse(loginRec.Header().Get("Location"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Exec(`DELETE FROM phone_oauth_sessions WHERE session_hash=$1`, hashToken(oldSession))
-	loginForm := url.Values{"csrf": {loginCSRF}, "return_to": {loginURL.Query().Get("return_to")}, "email": {"owner@example.invalid"}, "password": {"oauth-integration-test-password"}}
-	loginPost := httptest.NewRequest(http.MethodPost, "/oauth/login", strings.NewReader(loginForm.Encode()))
-	loginPost.AddCookie(&http.Cookie{Name: sessionCookieName, Value: oldSession})
-	loginPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	loginRecPost := httptest.NewRecorder()
-	h.ServeHTTP(loginRecPost, loginPost)
-	if loginRecPost.Code != http.StatusSeeOther || loginRecPost.Header().Get("Location") != authorizeURL {
-		t.Fatalf("login did not resume original request: %d %s %s", loginRecPost.Code, loginRecPost.Header().Get("Location"), loginRecPost.Body.String())
+	if identityLogin.Path != "/console/login" || identityLogin.Query().Get("return_to") != authorizeURL {
+		t.Fatalf("OAuth login did not preserve the original authorization request: %q", loginRec.Header().Get("Location"))
 	}
-	var sessionCookie *http.Cookie
-	for _, c := range loginRecPost.Result().Cookies() {
-		if c.Name == "momken_phone_session" {
-			sessionCookie = c
-		}
+
+	// Pairing's verified Momken Identity callback creates this DB-backed session.
+	sessionValue := "identity-sso-session-for-oauth-test"
+	if _, err = db.Exec(`INSERT INTO phone_oauth_sessions(session_hash,subject,expires_at) VALUES($1,$2,now()+interval '1 hour') ON CONFLICT(session_hash) DO UPDATE SET revoked_at=NULL,expires_at=now()+interval '1 hour'`, hashToken(sessionValue), "stable-identity-subject"); err != nil {
+		t.Fatal(err)
 	}
-	if sessionCookie == nil || !sessionCookie.HttpOnly || !sessionCookie.Secure {
-		t.Fatalf("session cookie missing secure attributes: %#v", sessionCookie)
-	}
-	oldRequest := httptest.NewRequest(http.MethodGet, "/", nil)
-	oldRequest.AddCookie(&http.Cookie{Name: sessionCookieName, Value: oldSession})
-	if _, ok := s.sessionSubject(oldRequest); ok {
-		t.Fatal("successful login must rotate and revoke the previous session")
-	}
+	defer db.Exec(`DELETE FROM phone_oauth_sessions WHERE session_hash=$1`, hashToken(sessionValue))
 	authorizeAgain := httptest.NewRequest(http.MethodGet, authorizeURL, nil)
-	authorizeAgain.AddCookie(sessionCookie)
+	authorizeAgain.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionValue})
 	consentRec := httptest.NewRecorder()
 	h.ServeHTTP(consentRec, authorizeAgain)
 	if consentRec.Code != http.StatusOK || strings.Contains(consentRec.Body.String(), `name="password"`) {
-		t.Fatalf("consent should use session, not collect password: %d %s", consentRec.Code, consentRec.Body.String())
+		t.Fatalf("consent should use shared Identity session, not collect password: %d %s", consentRec.Code, consentRec.Body.String())
 	}
 	consentCSRF := extractHiddenValue(consentRec.Body.String(), "csrf")
 	if consentCSRF == "" {
 		t.Fatal("consent page missing CSRF nonce")
 	}
-	consentForm := url.Values{"csrf": {consentCSRF}, "client_id": {client.ClientID}, "redirect_uri": {redirect}, "response_type": {"code"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "resource": {resource}, "scope": {"phone:read apps:read"}, "state": {"resume-state"}, "decision": {"approve"}}
-	consentPost := httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(consentForm.Encode()))
+	consentPost := httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(url.Values{"csrf": {consentCSRF}, "decision": {"approve"}}.Encode()))
 	consentPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	consentPost.AddCookie(sessionCookie)
 	consentPostRec := httptest.NewRecorder()
 	h.ServeHTTP(consentPostRec, consentPost)
 	if consentPostRec.Code != http.StatusSeeOther {
 		t.Fatalf("session consent failed: %d %s", consentPostRec.Code, consentPostRec.Body.String())
 	}
 	callback, err := url.Parse(consentPostRec.Header().Get("Location"))
-	if err != nil || callback.Query().Get("code") == "" || callback.Query().Get("state") != "resume-state" {
+	if err != nil || callback.Query().Get("code") == "" || callback.Query().Get("state") != "resume-state" || callback.Query().Get("iss") != issuer {
 		t.Fatalf("invalid OAuth callback: %s %v", consentPostRec.Header().Get("Location"), err)
 	}
 }

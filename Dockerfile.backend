@@ -1,0 +1,17 @@
+FROM golang:1.27.4-bookworm AS build
+WORKDIR /src
+COPY server/go.mod server/go.sum ./
+RUN go mod download
+COPY server/ ./
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/momken-phone-agent ./cmd/phone-agent
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 5001 barakanid \
+    && useradd --uid 5001 --gid 5001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin barakanid
+COPY --from=build /out/momken-phone-agent /usr/local/bin/momken-phone-agent
+WORKDIR /app
+USER 5001:5001
+EXPOSE 8775
+ENTRYPOINT ["/usr/local/bin/momken-phone-agent"]

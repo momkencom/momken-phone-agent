@@ -12,7 +12,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import android.util.Base64
 
-class DevicePairingClient(private val context: Context, private val baseUrl: String = "https://dev.phone.momken.com") {
+class DevicePairingClient(private val context: Context, private val baseUrl: String = BuildConfig.DEFAULT_ENDPOINT) {
     data class Started(val deviceCode: String, val userCode: String, val verificationUri: String, val verifier: String)
     data class Result(val token: String, val deviceId: String)
 
@@ -30,8 +30,7 @@ class DevicePairingClient(private val context: Context, private val baseUrl: Str
             if (!response.isSuccessful) throw IllegalStateException("تعذر بدء الربط (HTTP ${response.code})")
             val result = JSONObject(response.body?.string().orEmpty())
             val verificationUri = result.getString("verification_uri")
-            val parsed = android.net.Uri.parse(verificationUri)
-            require(parsed.scheme == "https" && parsed.host == "dev.phone.momken.com" && parsed.path == "/device/authorize") { "Invalid device verification URL" }
+            require(AgentEndpoint.isVerificationUrlAllowed(verificationUri, baseUrl)) { "Invalid device verification URL" }
             return Started(result.getString("device_code"), result.getString("user_code"), verificationUri, verifier)
         }
     }

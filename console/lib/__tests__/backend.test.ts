@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
-import { callPhoneTool, getConsoleStatus } from "../server/backend";
+import { callPhoneTool, getConsoleSession, getConsoleStatus } from "../server/backend";
 
 const env = {
   MOMKEN_BACKEND_URL: "http://127.0.0.1:8765",
@@ -50,12 +50,35 @@ describe("server backend adapter", () => {
     expect(JSON.stringify(result)).not.toContain("mcp-secret-test");
   });
 
+  it("dispatches an Android dev workflow through the MCP server", async () => {
+    let sent: { init?: RequestInit } | undefined;
+    const fetcher = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent = { init };
+      return Response.json({ jsonrpc: "2.0", id: "test", result: { content: [{ type: "text", text: "workflow report" }] } });
+    }) as typeof fetch;
+    await callPhoneTool("android_dev_workflow", { steps: [{ tool: "get_device_info", arguments: {} }] }, fetcher, env);
+    expect(JSON.parse(String(sent?.init?.body))).toMatchObject({ method: "tools/call", params: { name: "android_dev_workflow" } });
+  });
+
   it("allows enough time for the Go relay to complete a phone tool call", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     const fetcher = (async () => Response.json({ jsonrpc: "2.0", id: "test", result: { content: [{ type: "text", text: "ok" }] } })) as typeof fetch;
     await callPhoneTool("get_device_info", {}, fetcher, env);
     expect(timeout).toHaveBeenCalledWith(32_000);
     timeout.mockRestore();
+  });
+
+  it("restores the authenticated account from the durable HttpOnly session cookie only", async () => {
+    let sent: { url: string; init?: RequestInit } | undefined;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      sent = { url: String(input), init };
+      return Response.json({ authenticated: true, user: { subject: "identity-subject", email: "owner@example.test" }, expires_at: "2026-11-26T10:00:00Z" });
+    }) as typeof fetch;
+    const session = await getConsoleSession("theme=dark; momken_phone_session=opaque-session; other=value", fetcher, env);
+    expect(session?.authenticated).toBe(true);
+    expect(session?.user.email).toBe("owner@example.test");
+    expect(sent?.url).toBe("http://127.0.0.1:8765/console/session");
+    expect(new Headers(sent?.init?.headers).get("cookie")).toBe("momken_phone_session=opaque-session");
   });
 
   it("does not send MCP requests when the server token is absent", async () => {

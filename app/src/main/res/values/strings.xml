@@ -11,7 +11,7 @@
     <string name="stopped_description">الهاتف مرتبط، لكنه لا يستقبل الأوامر حالياً.</string>
     <string name="permission_mode">صلاحيات التحكم</string>
     <string name="read_only">قراءة فقط</string>
-    <string name="read_only_description">فحص الشاشة والتطبيقات والملفات والإشعارات</string>
+    <string name="read_only_description">فحص الشاشة والتطبيقات</string>
     <string name="full_control">تحكم كامل</string>
     <string name="full_control_description">السماح بالإجراءات المدعومة دون طلب تأكيد لكل أمر</string>
     <string name="link_and_start">ربط الجهاز وتشغيله</string>
@@ -33,17 +33,12 @@
     <string name="folder_access">اختيار مجلد الملفات</string>
     <string name="screen_capture">مشاركة الشاشة</string>
     <string name="app_settings">إعدادات التطبيق</string>
-    <string name="folder_saved">تم حفظ صلاحية المجلد.</string>
     <string name="screen_share_enabled">مشاركة الشاشة مفعّلة.</string>
     <string name="screen_share_denied">لم يتم منح صلاحية مشاركة الشاشة.</string>
     <string name="full_control_screen_consent">وافق على نافذة Android لبدء مشاركة الشاشة مع تفعيل التحكم الكامل.</string>
     <string name="full_control_screen_ready">التحكم الكامل ومشاركة الشاشة جاهزان. سيظهر إشعار Android أثناء التصوير.</string>
     <string name="full_control_needs_screen_permission">لم يتم منح إذن مشاركة الشاشة؛ بقي الجهاز في وضع القراءة فقط.</string>
     <string name="screen_share_start_failed">تعذر بدء مشاركة الشاشة: %1$s</string>
-    <string name="device_administration">إدارة الجهاز</string>
-    <string name="device_admin_active">تم تفعيل إدارة الجهاز. لا تتضمن هذه الصلاحية مسح بيانات الهاتف.</string>
-    <string name="device_admin_explanation">تُستخدم صلاحية إدارة الجهاز لقفل الشاشة فقط عند طلبك ذلك. لا نطلب مسح بيانات الهاتف أو تغيير كلمة المرور.</string>
-    <string name="device_admin_description">يسمح بقفل شاشة الهاتف بناءً على طلبك، ولا يسمح بمسح بياناته.</string>
     <string name="permission_screen_unavailable">تعذر فتح إعداد الصلاحية: %1$s</string>
     <string name="close">إغلاق</string>
     <string name="notification_permission">السماح بإشعارات التطبيق</string>
@@ -51,5 +46,11 @@
     <string name="notifications_denied">لم يتم السماح بإشعارات التطبيق.</string>
     <string name="background_permission">السماح بالعمل في الخلفية دون تقييد البطارية</string>
     <string name="background_permission_granted">تم استثناء التطبيق من تحسين البطارية.</string>
-    <string name="phone_data_permissions">بيانات الهاتف (جهات الاتصال والرسائل وسجل المكالمات والوسائط)</string>
+    <string name="screen_capture_permission_granted">تم منح الإذن؛ جارٍ تشغيل خدمة مشاركة الشاشة…</string>
+    <string name="diagnostics_copied">تم نسخ سجل التشخيص؛ يمكنك إرساله هنا.</string>
+    <string name="screen_quality_saved">تم حفظ جودة مشاركة الشاشة؛ سيُطبّق الاختيار عند بدء الجلسة التالية.</string>
+    <string name="accessibility_disclosure_title">إفصاح صلاحية إمكانية الوصول</string>
+    <string name="accessibility_disclosure_message">يستخدم Momken Phone Agent خدمة إمكانية الوصول لقراءة النصوص وعناصر الواجهة الظاهرة في التطبيق النشط، مثل تسميات العناصر ومعرّفاتها ومواقعها وحالة التفاعل، عند طلب فحص الشاشة أو تنفيذ إجراء. قد تُرسل هذه المعلومات إلى خادم Momken Phone ثم إلى عميل MCP ووكيل الذكاء الاصطناعي الذي ربطته، لتنفيذ طلبك وفحص النتيجة.</string>
+    <string name="accessibility_disclosure_warning">قد تحتوي الشاشة على معلومات خاصة. لا تفعّل هذه الصلاحية إلا إذا كنت تثق بالوكيل المتصل، وتجنّب عرض كلمات المرور أو البيانات الحساسة. يمكنك رفض الإذن أو إيقافه لاحقاً من إعدادات Android.</string>
+    <string name="accessibility_disclosure_accept">أوافق وأتابع</string>
 </resources>

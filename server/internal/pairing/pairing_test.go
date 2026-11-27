@@ -2,10 +2,13 @@ package pairing
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"golang.org/x/crypto/bcrypt"
+	"momken-phone-agent/server/internal/identity"
 	"momken-phone-agent/server/internal/relay"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +18,15 @@ import (
 	"testing"
 	"time"
 )
+
+func TestPairingVerificationURIUsesConfiguredEnvironment(t *testing.T) {
+	svc := New(nil, nil, AuthConfig{BaseURL: "https://phone.momken.com"})
+	got := svc.verificationURI("ABCD-EFGH")
+	want := "https://phone.momken.com/device/authorize?user_code=ABCD-EFGH"
+	if got != want {
+		t.Fatalf("verification URI = %q, want %q", got, want)
+	}
+}
 
 func TestPKCEVerifierMustMatchS256Challenge(t *testing.T) {
 	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
@@ -206,8 +218,17 @@ func TestDeviceAuthorizationRequiresAccountSession(t *testing.T) {
 	}
 }
 
+func TestAllowedApprovalOriginAcceptsProductionHostOnlyForProductionBase(t *testing.T) {
+	if !isAllowedApprovalOriginForBase("https://phone.momken.com/device/approve", "https://phone.momken.com") {
+		t.Fatal("production same-origin HTTPS must be accepted")
+	}
+	if isAllowedApprovalOriginForBase("https://dev.phone.momken.com", "https://phone.momken.com") {
+		t.Fatal("development origin must not be accepted by production service")
+	}
+}
+
 func TestAllowedApprovalOriginAcceptsSameOriginWithEndpointPath(t *testing.T) {
-	if !isAllowedApprovalOrigin("https://dev.phone.momken.com/device/approve") {
+	if !isAllowedApprovalOriginForBase("https://dev.phone.momken.com", "https://dev.phone.momken.com") {
 		t.Fatal("same-site HTTPS approval URL must be accepted when Origin contains the endpoint path")
 	}
 }
@@ -222,6 +243,70 @@ func TestAllowedApprovalOriginRejectsForeignAndInsecureOrigins(t *testing.T) {
 	for _, origin := range []string{"https://evil.example/device/approve", "http://dev.phone.momken.com/device/approve", "https://dev.phone.momken.com.evil.example", "javascript://dev.phone.momken.com"} {
 		if isAllowedApprovalOrigin(origin) {
 			t.Fatalf("must reject untrusted origin %q", origin)
+		}
+	}
+}
+
+type fakeIdentityProvider struct {
+	lastNonce string
+	claims    identity.Claims
+}
+
+func (f *fakeIdentityProvider) Issuer() string { return "https://account.example.test" }
+
+func (f *fakeIdentityProvider) AuthorizationURL(state, nonce, challenge string) (string, error) {
+	f.lastNonce = nonce
+	return "https://account.example.test/authorize?state=" + url.QueryEscape(state) + "&nonce=" + url.QueryEscape(nonce) + "&code_challenge=" + url.QueryEscape(challenge), nil
+}
+func (f *fakeIdentityProvider) Exchange(_ context.Context, code, verifier, nonce string) (identity.Claims, error) {
+	if code == "" || len(verifier) < 43 || nonce != f.lastNonce {
+		return identity.Claims{}, fmt.Errorf("invalid test exchange")
+	}
+	return f.claims, nil
+}
+
+func TestDeviceLoginRedirectsToMomkenIdentityAndCreatesVerifiedSession(t *testing.T) {
+	provider := &fakeIdentityProvider{claims: identity.Claims{Subject: "identity-user-1", Email: "owner@example.test", EmailVerified: true, ExpiresAt: time.Now().Add(time.Hour)}}
+	svc := New(nil, nil, AuthConfig{BaseURL: "https://dev.phone.momken.com", Identity: provider})
+	login := httptest.NewRequest(http.MethodGet, "/device/login?user_code=ABCD-EFGH", nil)
+	loginRec := httptest.NewRecorder()
+	svc.Handler().ServeHTTP(loginRec, login)
+	if loginRec.Code != http.StatusSeeOther {
+		t.Fatalf("expected identity redirect, got %d", loginRec.Code)
+	}
+	u, err := url.Parse(loginRec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Host != "account.example.test" || u.Query().Get("state") == "" || u.Query().Get("nonce") == "" || len(u.Query().Get("code_challenge")) != 43 {
+		t.Fatalf("identity authorization URL missing security params: %s", u)
+	}
+	callback := httptest.NewRequest(http.MethodGet, "/identity/callback?code=one-time-code&iss=https%3A%2F%2Faccount.example.test&state="+url.QueryEscape(u.Query().Get("state")), nil)
+	callbackRec := httptest.NewRecorder()
+	svc.Handler().ServeHTTP(callbackRec, callback)
+	if callbackRec.Code != http.StatusSeeOther || callbackRec.Header().Get("Location") != "/device/authorize?user_code=ABCD-EFGH" {
+		t.Fatalf("callback did not return to device approval: %d %q", callbackRec.Code, callbackRec.Header().Get("Location"))
+	}
+	cookies := callbackRec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "momken_device_session" || !cookies[0].HttpOnly || !cookies[0].Secure {
+		t.Fatalf("expected secure account session cookie, got %#v", cookies)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/device/authorize", nil)
+	request.AddCookie(cookies[0])
+	if _, _, ok := svc.currentSession(request); !ok {
+		t.Fatal("verified identity callback did not create a session")
+	}
+}
+
+func TestIdentityCallbackRejectsUnknownOrReplayedState(t *testing.T) {
+	provider := &fakeIdentityProvider{claims: identity.Claims{Subject: "user", Email: "owner@example.test", EmailVerified: true, ExpiresAt: time.Now().Add(time.Hour)}}
+	svc := New(nil, nil, AuthConfig{Identity: provider})
+	for _, path := range []string{"/identity/callback?code=x&state=unknown", "/identity/callback?code=x&state="} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		svc.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected unknown state rejection, got %d", rec.Code)
 		}
 	}
 }

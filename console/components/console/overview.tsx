@@ -45,7 +45,7 @@ export function Overview() {
         <Card className="overflow-hidden border-border/80 shadow-sm">
           <CardHeader className="flex flex-row items-start justify-between gap-3 border-b border-border/70 bg-card">
             <div><CardTitle>{ar ? "حالة الهاتف" : "Phone connection"}</CardTitle><CardDescription className="mt-1">{ar ? "حالة الاتصال الفعلية من خدمة Agent" : "Live state reported by the Agent relay"}</CardDescription></div>
-            <ConnectionPill state={status?.device.state ?? "unknown"} />
+            <ConnectionPill state={status?.device.state ?? "unknown"} locale={locale} />
           </CardHeader>
           <CardContent className="grid gap-5 p-5 sm:grid-cols-[1fr_auto] sm:items-center">
             <div className="flex items-center gap-4"><div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-muted"><MonitorSmartphone className="size-7 text-muted-foreground" /></div><div><p className="font-semibold">{ar ? "جهاز Android المرتبط" : "Paired Android device"}</p><p className="mt-1 text-xs text-muted-foreground">{deviceConnected ? (ar ? "يستجيب لطلبات الاتصال" : "Responding to relay polls") : (ar ? "افتح تطبيق Momken Phone Agent على الهاتف" : "Open Momken Phone Agent on your phone")}</p><p className="mt-2 text-xs text-muted-foreground">{ar ? "آخر ظهور:" : "Last seen:"} {lastSeen}</p></div></div>

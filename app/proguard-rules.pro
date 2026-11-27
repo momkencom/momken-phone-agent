@@ -1,3 +1,2 @@
--keep class okhttp3.** { *; }
--dontwarn okhttp3.**
-# WebRTC resolves Java classes and methods from JNI by their original names.
+# OkHttp is referenced directly by the agent. No JNI/reflection keep rules are
+# required; allow R8 to remove unused OkHttp implementation classes.

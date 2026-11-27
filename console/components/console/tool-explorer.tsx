@@ -15,7 +15,6 @@ import { ToolAction } from "./tool-action";
 const categoryLabels = {
   device: { ar: "الجهاز", en: "Device" },
   screen: { ar: "الشاشة", en: "Screen" },
-  files: { ar: "الملفات", en: "Files" },
   control: { ar: "التحكم", en: "Control" },
   apps: { ar: "التطبيقات", en: "Apps" },
 };
@@ -77,7 +76,7 @@ export function ToolExplorer({ initialTool }: { initialTool?: AllowedToolName })
       <Card className="min-w-0 border-border/80 shadow-sm">
         <CardHeader className="gap-3">
           <div className="flex items-center justify-between gap-2">
-            <div><CardTitle>{locale === "ar" ? "أدوات الهاتف" : "Phone tools"}</CardTitle><CardDescription className="mt-1">{locale === "ar" ? "{PHONE_TOOLS.length} أداة متاحة عبر MCP" : "{PHONE_TOOLS.length} tools available through MCP"}</CardDescription></div>
+            <div><CardTitle>{locale === "ar" ? "أدوات الهاتف" : "Phone tools"}</CardTitle><CardDescription className="mt-1">{locale === "ar" ? `${PHONE_TOOLS.length} أداة متاحة عبر MCP` : `${PHONE_TOOLS.length} tools available through MCP`}</CardDescription></div>
             <Badge variant="secondary">{PHONE_TOOLS.length} MCP</Badge>
           </div>
           <div className="relative"><Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={locale === "ar" ? "ابحث عن أداة..." : "Search tools..."} className="ps-9" /></div>
@@ -109,12 +108,12 @@ export function ToolExplorer({ initialTool }: { initialTool?: AllowedToolName })
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
             <p className="text-xs text-muted-foreground">{selected.requiresConfirmation ? (locale === "ar" ? "يتطلب تأكيداً إضافياً" : "Requires extra confirmation") : (locale === "ar" ? "يخضع لوضع الصلاحيات المختار على الهاتف" : "Governed by the phone's selected control mode")}</p>
-            <ToolAction title={locale === "ar" ? selected.title.ar : selected.title.en} requiresConfirmation={selected.requiresConfirmation} onExecute={() => void execute()} disabled={!connected || running || selected.fields.some((field) => !values[field.name]?.trim())} label={running ? (locale === "ar" ? "جارٍ التنفيذ..." : "Running...") : (locale === "ar" ? "تنفيذ الأداة" : "Run tool")} />
+            <ToolAction locale={locale} title={locale === "ar" ? selected.title.ar : selected.title.en} requiresConfirmation={selected.requiresConfirmation} onExecute={() => void execute()} disabled={!connected || running || selected.fields.some((field) => !values[field.name]?.trim())} label={running ? (locale === "ar" ? "جارٍ التنفيذ..." : "Running...") : (locale === "ar" ? "تنفيذ الأداة" : "Run tool")} />
           </div>
 
           {running && <div className="flex items-center gap-2 rounded-xl bg-muted p-3 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{locale === "ar" ? "بانتظار رد الهاتف..." : "Waiting for the phone..."}</div>}
           {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive"><AlertCircle className="mt-0.5 size-4 shrink-0" />{error}</div>}
-          {result && <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-4"><div className="flex items-center gap-2 text-sm font-semibold"><CheckCircle2 className="size-4 text-emerald-600" />{locale === "ar" ? "نتيجة التنفيذ" : "Execution result"}</div>{result.map((item, index) => item.type === "image" && item.data ? <div key={index} className="overflow-hidden rounded-lg border bg-black"><Image src={`data:${item.mimeType || "image/jpeg"};base64,${item.data}`} alt="Android screenshot" width={480} height={800} unoptimized className="mx-auto max-h-[520px] max-w-full object-contain" /></div> : <div key={index} className="flex gap-2 text-sm"><FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs leading-6">{item.text ?? JSON.stringify(item)}</pre></div>)}</div>}
+          {result && <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-4"><div className="flex items-center gap-2 text-sm font-semibold"><CheckCircle2 className="size-4 text-emerald-600" />{locale === "ar" ? "نتيجة التنفيذ" : "Execution result"}</div>{result.map((item, index) => item.type === "image" && item.data ? <div key={index} className="overflow-hidden rounded-lg border bg-black"><Image src={`data:${item.mimeType || "image/jpeg"};base64,${item.data}`} alt={locale === "ar" ? "لقطة شاشة Android" : "Android screenshot"} width={480} height={800} unoptimized className="mx-auto max-h-[520px] max-w-full object-contain" /></div> : <div key={index} className="flex gap-2 text-sm"><FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs leading-6">{item.text ?? JSON.stringify(item)}</pre></div>)}</div>}
         </CardContent>
       </Card>
     </div>
